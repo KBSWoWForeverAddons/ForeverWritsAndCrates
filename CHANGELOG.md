@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.2.4] - 2026-11-28
+
+### Fixed
+- Fixed an Auction House scan issue where larger 20-item query batches caused the WoW: Forever Auction House to return `0` stock/price for many classic crafted items and trade goods, making writs appear "not listed" even when they were available.
+- Reduced AH scan batch sizes and added brief pacing between requests so the Auction House does not drop results.
+- Added an automatic 2-item verification pass for any items that come back empty during a quick scan, matching the behavior of clicking an individual writ.
+- Fixed a single-item scan fallback edge case so non-commodity items (such as Craftsman's Writs) read their server item keys reliably.
+
 ## [v1.2.3] - 2026-11-25
 
 ### Changed

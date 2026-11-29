@@ -4,7 +4,9 @@ local _, FWC = ...
 local Scanner = {}
 FWC.Scanner = Scanner
 
-Scanner.BATCH_SIZE = 20
+Scanner.BATCH_SIZE = 5
+Scanner.RETRY_BATCH_SIZE = 2
+Scanner.STEP_DELAY = 0.12
 Scanner.TIMEOUT = 12
 Scanner.MAX_RETRIES = 3
 Scanner.MAX_BATCH_FAILS = 2
@@ -31,6 +33,9 @@ function Scanner.StatusText()
 	if not active or active.kind == "show" then return nil end
 	if active.waiting then return "Waiting for Auction House..." end
 	if active.kind == "quick" then
+		if active.current and active.current.isRetry then
+			return string.format("Verifying unlisted items (%d left)...", #active.queue + 1)
+		end
 		return string.format("Scanning %d / %d items...", active.done, active.total)
 	end
 	return string.format("Checking %s (%d / %d)...", FWC.ItemName(active.entry.id), active.done, active.total)
@@ -182,12 +187,20 @@ end
 
 local function Advance(job, req)
 	job.current = nil
-	local count = (req.mode == "keys") and #req.ids or 1
-	job.done = job.done + count
-	job.answered = job.answered + count
+	if not req.isRetry then
+		local count = (req.mode == "keys") and #req.ids or 1
+		job.done = job.done + count
+		job.answered = job.answered + count
+	end
 	job.batchFails = 0
 	FWC.RefreshUI()
-	Step()
+	if job.kind == "show" or #job.queue == 0 then
+		Step()
+	else
+		FWC.After(Scanner.STEP_DELAY, function()
+			if active == job and not job.current then Step() end
+		end)
+	end
 end
 
 Step = function()
@@ -218,6 +231,7 @@ Step = function()
 	req.tries = req.tries + 1
 
 	local ok, err
+	req.sending = true
 	if req.mode == "keys" then
 		local keys, pending = {}, {}
 		for _, id in ipairs(req.ids) do
@@ -230,6 +244,7 @@ Step = function()
 		req.key = C_AuctionHouse.MakeItemKey(req.id)
 		ok, err = pcall(C_AuctionHouse.SendSearchQuery, req.key, GetSorts(), false)
 	end
+	req.sending = false
 
 	if not ok then
 		FailRequest(job, req, tostring(err))
@@ -292,6 +307,7 @@ local function OnBrowseResults()
 		end
 		return
 	end
+	if req.sending then return end
 	if C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() then
 		if C_AuctionHouse.RequestMoreBrowseResults then pcall(C_AuctionHouse.RequestMoreBrowseResults) end
 		return
@@ -305,6 +321,7 @@ local function OnBrowseResults()
 		if id and req.pending[id] then
 			local prev = seen[id]
 			local price = tonumber(r.minPrice)
+			if price and price <= 0 then price = nil end
 			local qty = tonumber(r.totalQuantity) or 0
 			if not prev then
 				seen[id] = { min = price, qty = qty, own = r.containsOwnerItem or nil }
@@ -318,12 +335,26 @@ local function OnBrowseResults()
 	end
 	if foreign > 0 then return end
 
-	for id in pairs(req.pending) do
+	local retryIDs = {}
+	for _, id in ipairs(req.ids) do
 		local r = seen[id]
-		if r then
+		if r and r.qty > 0 and r.min then
 			SavePrice(id, { min = r.min, qty = r.qty, own = r.own })
+		elseif job.kind == "quick" and not req.isRetry and #req.ids > Scanner.RETRY_BATCH_SIZE then
+			retryIDs[#retryIDs + 1] = id
 		else
 			SavePrice(id, { qty = 0 })
+		end
+	end
+	if #retryIDs > 0 then
+		local i = 1
+		while i <= #retryIDs do
+			local sub = {}
+			for j = i, math.min(i + Scanner.RETRY_BATCH_SIZE - 1, #retryIDs) do
+				sub[#sub + 1] = retryIDs[j]
+			end
+			job.queue[#job.queue + 1] = { mode = "keys", ids = sub, tries = 0, isRetry = true }
+			i = i + Scanner.RETRY_BATCH_SIZE
 		end
 	end
 	Advance(job, req)
@@ -376,11 +407,11 @@ local function ReadItemExact(key)
 	return { min = minPrice, qty = qty, exact = levels }
 end
 
-local function HandleSingleResult(itemID, isCommodity)
+local function HandleSingleResult(itemID, isCommodity, eventKey)
 	local job = active
 	local req = job and job.current
 	if not req or req.mode ~= "single" or req.id ~= itemID then return end
-	local data = isCommodity and ReadCommodityExact(itemID) or ReadItemExact(req.key)
+	local data = isCommodity and ReadCommodityExact(itemID) or ReadItemExact(eventKey or req.key)
 	if not data then return end
 	SavePrice(itemID, data)
 	Advance(job, req)
@@ -392,11 +423,11 @@ FWC.On("COMMODITY_SEARCH_RESULTS_UPDATED", function(id) HandleSingleResult(id, t
 FWC.On("COMMODITY_SEARCH_RESULTS_ADDED", function(id) HandleSingleResult(id, true) end)
 FWC.On("ITEM_SEARCH_RESULTS_UPDATED", function(key)
 	local id = type(key) == "table" and key.itemID or nil
-	if id then HandleSingleResult(id, false) end
+	if id then HandleSingleResult(id, false, key) end
 end)
 FWC.On("ITEM_SEARCH_RESULTS_ADDED", function(key)
 	local id = type(key) == "table" and key.itemID or nil
-	if id then HandleSingleResult(id, false) end
+	if id then HandleSingleResult(id, false, key) end
 end)
 FWC.On("AUCTION_HOUSE_NEW_RESULTS_RECEIVED", function(key)
 	local job = active
@@ -405,8 +436,8 @@ FWC.On("AUCTION_HOUSE_NEW_RESULTS_RECEIVED", function(key)
 	if not req or req.mode ~= "single" or id ~= req.id then return end
 	if C_AuctionHouse.GetNumCommoditySearchResults and (C_AuctionHouse.GetNumCommoditySearchResults(id) or 0) > 0 then
 		HandleSingleResult(id, true)
-	elseif C_AuctionHouse.GetNumItemSearchResults and (C_AuctionHouse.GetNumItemSearchResults(req.key) or 0) > 0 then
-		HandleSingleResult(id, false)
+	elseif C_AuctionHouse.GetNumItemSearchResults and (C_AuctionHouse.GetNumItemSearchResults(key or req.key) or 0) > 0 then
+		HandleSingleResult(id, false, key)
 	end
 end)
 FWC.On("AUCTION_HOUSE_BROWSE_FAILURE", function()
