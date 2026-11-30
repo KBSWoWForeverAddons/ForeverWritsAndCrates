@@ -147,6 +147,7 @@ local function CrateMode()
 end
 
 local lastBagAnchorCount = 0
+local lastOwnedWritCount = 0
 
 local function BuildRows()
 	local book = FWC.Prices()
@@ -162,6 +163,10 @@ local function BuildRows()
 	local mode = WritSortMode()
 	local bagInfo = FWC.RoutePlanner.GetOwnedWritAnchors()
 	lastBagAnchorCount = (bagInfo and #bagInfo.anchors) or 0
+	lastOwnedWritCount = 0
+	if bagInfo and bagInfo.ownedIDs then
+		for _ in pairs(bagInfo.ownedIDs) do lastOwnedWritCount = lastOwnedWritCount + 1 end
+	end
 
 	for _, r in ipairs(rows) do
 		r.travelSecs = FWC.RoutePlanner.EstimateWritTravelSecs(r.writ, startPt)
@@ -659,9 +664,13 @@ function Panel.Refresh()
 				line2 = "Sorted by gold / favor"
 			end
 		elseif mode == "nearbags" then
-			line2 = (lastBagAnchorCount > 0)
-				and string.format("Closest to your %d bag writ(s)", lastBagAnchorCount)
-				or "No writs in bags (showing fastest)"
+			if lastBagAnchorCount > 0 then
+				line2 = string.format("Closest to your %d bag writ(s)", lastBagAnchorCount)
+			elseif lastOwnedWritCount > 0 then
+				line2 = string.format("%d bag writ(s): accept to learn loc", lastOwnedWritCount)
+			else
+				line2 = "No writs in bags (showing fastest)"
+			end
 		elseif mode == "fastest" then
 			line2 = "Sorted by fastest travel"
 		else

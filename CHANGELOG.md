@@ -1,5 +1,10 @@
 # Changelog
 
+## [v1.2.5] - 2026-11-29
+
+### Fixed
+- **Sort: Bags** on the Auction House **Writs** tab now displays `N bag writ(s): accept to learn loc` when you have writs in your bags whose turn-in locations aren't known yet, instead of misleadingly saying `No writs in bags`.
+
 ## [v1.2.4] - 2026-11-28
 
 ### Fixed
