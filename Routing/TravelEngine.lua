@@ -6,16 +6,154 @@ local _, FWC = ...
 local Travel = {}
 FWC.Travel = Travel
 
-local RIDE_SPEED = 11          -- yards/s (mounted/average travel speed)
-local FLY_SPEED = 29           -- yards/s (flight path average)
-local FLIGHT_OVERHEAD = 32     -- seconds to mount/take off/land
+local BASE_RUN_SPEED = 7.0     -- yards/s (unmounted base run speed in Classic)
+local FLY_SPEED = 20.5         -- effective straight-line yards/s (accounts for curved Classic taxi routes)
+local FLIGHT_OVERHEAD = 20     -- seconds to mount/take off/land
 local CROSSING_COST = 25       -- seconds for crossing a zone border (prevents needless zone-hopping)
 local HOSTILE_PENALTY = 1200   -- avoid routing through enemy capitals
 
 local graphNodes = nil
 local graphByZone = nil
 local builtSide = nil
+local builtRideSpeed = nil
+local seenMountSpeed = 0
 local distCache = {}
+
+local function IsSpellKnownFast(spellID)
+	if C_SpellBook and C_SpellBook.IsSpellKnown then
+		local ok, known = pcall(C_SpellBook.IsSpellKnown, spellID)
+		if ok and known then return true end
+	end
+	if IsPlayerSpell then
+		local ok, known = pcall(IsPlayerSpell, spellID)
+		if ok and known then return true end
+	end
+	if IsSpellKnown then
+		local ok, known = pcall(IsSpellKnown, spellID)
+		if ok and known then return true end
+	end
+	return false
+end
+
+local function GetRidingSkillRank()
+	if not (GetNumSkillLines and GetSkillLineInfo) then return 0 end
+	local okN, num = pcall(GetNumSkillLines)
+	if not okN or type(num) ~= "number" then return 0 end
+	for i = 1, num do
+		local ok, name, isHeader, _, rank = pcall(GetSkillLineInfo, i)
+		if ok and not isHeader and type(name) == "string" and name:lower():find("riding", 1, true) then
+			return tonumber(rank) or 0
+		end
+	end
+	return 0
+end
+
+local function GetTalentRankByName(pattern)
+	if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) then return 0 end
+	local okT, numTabs = pcall(GetNumTalentTabs)
+	if not okT or type(numTabs) ~= "number" then return 0 end
+	local pat = pattern:lower()
+	for tab = 1, numTabs do
+		local okN, numTalents = pcall(GetNumTalents, tab)
+		if okN and type(numTalents) == "number" then
+			for i = 1, numTalents do
+				local ok, name, _, _, _, rank = pcall(GetTalentInfo, tab, i)
+				if ok and type(name) == "string" and name:lower():find(pat, 1, true) then
+					return tonumber(rank) or 0
+				end
+			end
+		end
+	end
+	return 0
+end
+
+local function SampleMountedSpeed()
+	if IsMounted and GetUnitSpeed then
+		local okM, mounted = pcall(IsMounted)
+		if okM and mounted then
+			local okS, cur, run = pcall(GetUnitSpeed, "player")
+			local spd = (okS and math.max(tonumber(cur) or 0, tonumber(run) or 0)) or 0
+			if spd > seenMountSpeed then seenMountSpeed = spd end
+		end
+	end
+end
+
+-- Detects the player's best available outdoor ground travel speed (yards/s) and a short label.
+function Travel.PlayerGroundSpeed()
+	SampleMountedSpeed()
+	local ridingRank = GetRidingSkillRank()
+
+	-- 1. 100% Epic Mount (+100% = 14.0 yd/s)
+	if seenMountSpeed >= 13.5
+		or ridingRank >= 150
+		or IsSpellKnownFast(33391) -- Journeyman Riding (100%)
+		or IsSpellKnownFast(34090) -- Expert Riding
+		or IsSpellKnownFast(34091) -- Artisan Riding
+		or IsSpellKnownFast(90265) -- Master Riding
+		or IsSpellKnownFast(23214) -- Paladin: Summon Charger
+		or IsSpellKnownFast(23161) -- Warlock: Summon Dreadsteed
+	then
+		return BASE_RUN_SPEED * 2.0, "100% mount"
+	end
+
+	-- 2. 60% Normal Mount (+60% = 11.2 yd/s)
+	if seenMountSpeed >= 10.5
+		or ridingRank >= 75
+		or IsSpellKnownFast(33388) -- Apprentice Riding (60%)
+		or IsSpellKnownFast(13819) -- Paladin: Summon Warhorse
+		or IsSpellKnownFast(5784)  -- Warlock: Summon Felsteed
+	then
+		return BASE_RUN_SPEED * 1.6, "60% mount"
+	end
+
+	-- 3. +40% Class Travel Forms (9.8 yd/s)
+	if IsSpellKnownFast(783) then
+		return BASE_RUN_SPEED * 1.4, "Travel Form"
+	end
+	if IsSpellKnownFast(2645) then
+		return BASE_RUN_SPEED * 1.4, "Ghost Wolf"
+	end
+
+	-- 4. Hunter Aspects (+30%, or +33% / +36% with Pathfinding / Improved Aspect of the Cheetah)
+	local hasPack = IsSpellKnownFast(13159)
+	local hasCheetah = hasPack or IsSpellKnownFast(5118)
+	if hasCheetah then
+		local pfRank = 0
+		if IsSpellKnownFast(19560) then
+			pfRank = 2
+		elseif IsSpellKnownFast(19559) then
+			pfRank = 1
+		else
+			pfRank = math.max(GetTalentRankByName("pathfinding"), GetTalentRankByName("improved aspect of the cheetah"))
+		end
+		local bonus = 0.30 + math.min(2, pfRank) * 0.03
+		if pfRank >= 1 then
+			local baseName = hasPack and "Imp. Pack" or "Imp. Cheetah"
+			return BASE_RUN_SPEED * (1 + bonus), string.format("%s (%d%%)", baseName, math.floor(bonus * 100 + 0.5))
+		end
+		return BASE_RUN_SPEED * 1.30, hasPack and "Aspect of the Pack" or "Aspect of the Cheetah"
+	end
+
+	-- 5. Druid Cat Form (768) with Feral Swiftness (+15% at 1/2, +30% at 2/2) if no Travel Form yet
+	if IsSpellKnownFast(768) then
+		local fsRank = 0
+		if IsSpellKnownFast(24866) then
+			fsRank = 2
+		elseif IsSpellKnownFast(17002) then
+			fsRank = 1
+		else
+			fsRank = GetTalentRankByName("feral swiftness")
+		end
+		if fsRank >= 2 then
+			return BASE_RUN_SPEED * 1.30, "Cat Form (30%)"
+		elseif fsRank == 1 then
+			return BASE_RUN_SPEED * 1.15, "Cat Form (15%)"
+		end
+	end
+
+	-- 6. Base walking/running speed (7.0 yd/s)
+	return BASE_RUN_SPEED, "On foot"
+end
 
 local function GetHBD()
 	return LibStub and LibStub("HereBeDragons-2.0", true) or nil
@@ -105,8 +243,24 @@ function Travel.Reset()
 	graphNodes = nil
 	graphByZone = nil
 	builtSide = nil
+	builtRideSpeed = nil
 	wipe(distCache)
 end
+
+local function CheckSpeedChange()
+	local spd = Travel.PlayerGroundSpeed()
+	if builtRideSpeed and builtRideSpeed ~= spd then
+		Travel.Reset()
+		FWC.RefreshUI()
+	end
+end
+
+FWC.On("PLAYER_MOUNT_DISPLAY_CHANGED", CheckSpeedChange)
+FWC.On("SPELLS_CHANGED", CheckSpeedChange)
+FWC.On("SKILL_LINES_CHANGED", CheckSpeedChange)
+FWC.On("LEARNED_SPELL_IN_TAB", CheckSpeedChange)
+FWC.On("CHARACTER_POINTS_CHANGED", CheckSpeedChange)
+FWC.On("PLAYER_TALENT_UPDATE", CheckSpeedChange)
 
 local function SideMatches(entrySide, playerSide)
 	local tag = (playerSide == "Horde") and "H" or "A"
@@ -115,7 +269,11 @@ end
 
 local function BuildGraph()
 	local side = FWC.Rep.PlayerSide()
-	if graphNodes and builtSide == side then return graphNodes, graphByZone end
+	local rideSpeed = Travel.PlayerGroundSpeed()
+	if graphNodes and builtSide == side and builtRideSpeed == rideSpeed then
+		return graphNodes, graphByZone
+	end
+	wipe(distCache)
 
 	local nodes = {}
 	local byZone = {}
@@ -242,7 +400,7 @@ local function BuildGraph()
 			for j = i + 1, #list do
 				local a, b = list[i], list[j]
 				if a.inst == b.inst then
-					local ride = Travel.Distance(a, b) / RIDE_SPEED * 1.15 + pen
+					local ride = Travel.Distance(a, b) / rideSpeed * 1.15 + pen
 					AddEdge(a, b, ride, "ride")
 					AddEdge(b, a, ride, "ride")
 				end
@@ -253,6 +411,7 @@ local function BuildGraph()
 	graphNodes = nodes
 	graphByZone = byZone
 	builtSide = side
+	builtRideSpeed = rideSpeed
 	return nodes, byZone
 end
 
@@ -261,8 +420,9 @@ end
 --------------------------------------------------------------------------------
 local function RunDijkstra(startPt, endPt)
 	if not (startPt and endPt) then return 600, {} end
+	local rideSpeed = Travel.PlayerGroundSpeed()
 	if startPt.map == endPt.map and startPt.inst == endPt.inst then
-		local direct = Travel.Distance(startPt, endPt) / RIDE_SPEED * 1.1
+		local direct = Travel.Distance(startPt, endPt) / rideSpeed * 1.1
 		if direct < 120 then return direct, {} end
 	end
 
@@ -281,12 +441,12 @@ local function RunDijkstra(startPt, endPt)
 	-- Virtual edges from startPt to nodes in startPt.map (plus direct if same map)
 	local startEdges = {}
 	if startPt.map == endPt.map and startPt.inst == endPt.inst then
-		local direct = Travel.Distance(startPt, endPt) / RIDE_SPEED * 1.15
+		local direct = Travel.Distance(startPt, endPt) / rideSpeed * 1.15
 		startEdges[#startEdges + 1] = { to = endIdx, cost = direct, kind = "ride" }
 	end
 	for _, n in ipairs(byZone[startPt.map] or {}) do
 		if n.inst == startPt.inst then
-			startEdges[#startEdges + 1] = { to = n.idx, cost = Travel.Distance(startPt, n) / RIDE_SPEED * 1.15, kind = "ride" }
+			startEdges[#startEdges + 1] = { to = n.idx, cost = Travel.Distance(startPt, n) / rideSpeed * 1.15, kind = "ride" }
 		end
 	end
 	-- Fallback if player is in a subzone/unmapped zone: connect to nearest 3 nodes on same continent
@@ -299,7 +459,7 @@ local function RunDijkstra(startPt, endPt)
 		end
 		table.sort(nearest, function(a, b) return a.d < b.d end)
 		for i = 1, math.min(3, #nearest) do
-			startEdges[#startEdges + 1] = { to = nearest[i].idx, cost = nearest[i].d / RIDE_SPEED * 1.25, kind = "ride" }
+			startEdges[#startEdges + 1] = { to = nearest[i].idx, cost = nearest[i].d / rideSpeed * 1.25, kind = "ride" }
 		end
 	end
 
@@ -309,7 +469,7 @@ local function RunDijkstra(startPt, endPt)
 	if #endZoneNodes > 0 then
 		for _, n in ipairs(endZoneNodes) do
 			if n.inst == endPt.inst then
-				toEndCost[n.idx] = Travel.Distance(n, endPt) / RIDE_SPEED * 1.15
+				toEndCost[n.idx] = Travel.Distance(n, endPt) / rideSpeed * 1.15
 			end
 		end
 	else
@@ -321,7 +481,7 @@ local function RunDijkstra(startPt, endPt)
 		end
 		table.sort(nearest, function(a, b) return a.d < b.d end)
 		for i = 1, math.min(3, #nearest) do
-			toEndCost[nearest[i].idx] = nearest[i].d / RIDE_SPEED * 1.25
+			toEndCost[nearest[i].idx] = nearest[i].d / rideSpeed * 1.25
 		end
 	end
 

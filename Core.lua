@@ -572,7 +572,9 @@ function FWC.Writs.Location(writ)
 	local zones = FWC.Data and FWC.Data.Zones or {}
 	local npc = writ.npc and npcs[writ.npc] or nil
 
-	if type(learned) == "table" and type(learned.map) == "number" and type(learned.x) == "number" then
+	-- Verified turn-in coordinates (have npcName from QUEST_TURNED_IN) always take priority.
+	local hasLearned = type(learned) == "table" and type(learned.map) == "number" and type(learned.x) == "number"
+	if hasLearned and learned.npcName then
 		return {
 			map = learned.map,
 			x = learned.x,
@@ -601,6 +603,18 @@ function FWC.Writs.Location(writ)
 			npcName = npc.name,
 			zoneName = FWC.MapName(npc.map, npc.zone or zones[npc.map]),
 			exact = (type(npc.x) == "number" and type(npc.y) == "number"),
+		}
+	end
+	-- Quest-log guessed coordinates (no npcName) are only used when Data/Writs.lua has no exact coords.
+	if hasLearned then
+		return {
+			map = learned.map,
+			x = learned.x,
+			y = learned.y,
+			npcName = writ.npcName,
+			zoneName = FWC.MapName(learned.map, zones[learned.map]),
+			exact = true,
+			learned = true,
 		}
 	end
 	if type(writ.zone) == "number" then
@@ -711,12 +725,19 @@ function FWC.Writs.UsedCustomersToday()
 	return used
 end
 
--- Learn writ turn-in locations automatically from the quest log or turn-in.
+-- Learn writ turn-in locations automatically from the quest log (only for writs without static coords).
+local function HasStaticExactLocation(w)
+	if w.who and type(w.who.map) == "number" and type(w.who.x) == "number" then return true end
+	local npcs = FWC.Data and FWC.Data.NPCs
+	local npc = npcs and w.npc and npcs[w.npc]
+	return type(npc) == "table" and type(npc.map) == "number" and type(npc.x) == "number" and type(npc.y) == "number"
+end
+
 local function LearnFromQuestLog()
 	if not (FWC.db and C_QuestLog and C_QuestLog.IsOnQuest) then return end
 	local changed = false
 	for _, w in ipairs(FWC.WritsList()) do
-		if w.quest and not FWC.db.learnedLocations[w.quest] then
+		if w.quest and not HasStaticExactLocation(w) and not FWC.db.learnedLocations[w.quest] then
 			local ok, on = pcall(C_QuestLog.IsOnQuest, w.quest)
 			if ok and on then
 				local map, x, y

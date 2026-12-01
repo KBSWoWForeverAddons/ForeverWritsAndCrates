@@ -1,5 +1,17 @@
 # Changelog
 
+## [v1.3.0] - 2026-12-01
+
+### Added
+- **Live Total Route Countdown:** Added a summary bar at the top of the **My Turn-in Route** window showing total estimated remaining route time (`Total remaining: ~Xm Ys`) that counts down live during flights, ground travel, and boat/zeppelin transit, along with a live flight timer while in the air.
+- **Automatic Ground Speed Detection:** Travel time estimates and route optimization now automatically detect your character's fastest available ground speed—supporting 100% and 60% mounts (Riding skill & Paladin/Warlock class mounts), Druid **Travel Form**, Shaman **Ghost Wolf**, Hunter **Aspect of the Cheetah / Pack** (including **Pathfinding** +33% / +36%), Druid **Cat Form + Feral Swiftness** (+15% / +30%), and on-foot speed.
+
+### Changed
+- Calibrated Classic flight path travel times to account for curved multi-hub taxi routes (e.g., Stormwind to Western Plaguelands now estimates ~8m 25s instead of ~6m 15s).
+
+### Fixed
+- Prevented unverified quest-log waypoint guesses (`GetNextWaypoint`) from overwriting known-good NPC turn-in coordinates (fixing off-target waypoints such as Nergal in Un'Goro Crater and Bath'rah the Windwatcher in Alterac/Hillsbrad).
+
 ## [v1.2.5] - 2026-11-29
 
 ### Fixed

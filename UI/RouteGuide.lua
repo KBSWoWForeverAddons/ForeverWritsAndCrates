@@ -16,6 +16,8 @@ local rows = {}
 local scrollOffset = 0
 local lastStepIdx = nil
 local activeTomTomUID = nil
+local activeFlight = nil
+local activeShip = nil
 
 local STEP_ICONS = {
 	mail        = "|TInterface\\Icons\\INV_Letter_15:0|t ",
@@ -99,7 +101,12 @@ local function IsStepDone(i)
 			if ok and on == false then done = true end
 		end
 	elseif s.kind == "fly" then
-		if FWC.SafeCall(UnitOnTaxi, "player") then done = true end
+		if FWC.SafeCall(UnitOnTaxi, "player") then
+			if type(s.secs) == "number" and s.secs > 0 then
+				activeFlight = { startedAt = GetTime(), totalSecs = s.secs }
+			end
+			done = true
+		end
 		local p = FWC.Travel.PlayerPoint()
 		if p and s.destMap and p.map == s.destMap and p.map ~= s.map then done = true end
 	elseif s.kind == "hearth" or s.kind == "teleport" then
@@ -203,6 +210,21 @@ local function EnsureFrames()
 	local countText = hdr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	countText:SetPoint("RIGHT", planBtn, "LEFT", -6, 0)
 	g.Count = countText
+
+	-- Top summary bar inside the guide frame: live estimated remaining travel time + detected ground speed
+	local summary = CreateFrame("Frame", nil, g, "BackdropTemplate")
+	summary:SetHeight(18)
+	summary:SetPoint("TOPLEFT", g, "TOPLEFT", 2, -2)
+	summary:SetPoint("TOPRIGHT", g, "TOPRIGHT", -2, -2)
+	summary:SetBackdrop({ bgFile = "Interface\\BUTTONS\\WHITE8X8" })
+	summary:SetBackdropColor(0.06, 0.14, 0.19, 0.95)
+	summary.Eta = summary:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	summary.Eta:SetPoint("LEFT", 6, 0)
+	summary.Eta:SetTextColor(0.45, 0.92, 1)
+	summary.Speed = summary:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	summary.Speed:SetPoint("RIGHT", -6, 0)
+	summary.Speed:SetTextColor(0.75, 0.85, 0.75)
+	g.Summary = summary
 
 	local function SaveGuidePos()
 		g:StopMovingOrSizing()
@@ -346,7 +368,88 @@ function Guide.Refresh()
 		SetWaypoint(#list > 0 and list[cur] or nil)
 	end
 
+	local onTaxi = FWC.SafeCall(UnitOnTaxi, "player")
+	if not onTaxi then activeFlight = nil end
+
+	if activeShip and activeShip.stepIdx ~= cur then activeShip = nil end
+
 	local y = -4
+	if list[cur] and guideFrame.Summary then
+		local rideSpeed, speedLabel = FWC.Travel.PlayerGroundSpeed()
+		local remSecs = 0
+		local prevPt = FWC.Travel.PlayerPoint()
+		for i = cur, #list do
+			local st = list[i]
+			if not Manual()[i] then
+				if i == cur and not onTaxi and st.map and st.x and st.y then
+					local dist = FWC.Travel.VectorFromPlayer(st.map, st.x, st.y)
+					if dist and rideSpeed and rideSpeed > 0 then
+						local rideToStep = math.floor(dist / rideSpeed * 1.15 + 0.5)
+						if st.kind == "boat" or st.kind == "zeppelin" then
+							if dist <= 100 then
+								activeShip = activeShip or { stepIdx = cur, atDock = true }
+								activeShip.atDock = true
+							end
+							if activeShip and activeShip.atDock then
+								if dist > 100 and not activeShip.departedAt then
+									activeShip.departedAt = GetTime()
+								end
+								local base = st.secs or 220
+								if activeShip.departedAt then
+									-- Once the boat/zeppelin pulls away, count down remaining transit (~60s to zone)
+									local elapsed = GetTime() - activeShip.departedAt
+									remSecs = remSecs + math.max(5, math.floor(math.min(base, 75) - elapsed + 0.5))
+								else
+									remSecs = remSecs + base
+								end
+							else
+								remSecs = remSecs + rideToStep + (st.secs or 0)
+							end
+						elseif st.kind == "fly" then
+							remSecs = remSecs + rideToStep + (st.secs or 0)
+						elseif st.kind == "turnin" or st.kind == "questTurnin" then
+							remSecs = remSecs + rideToStep + 20
+						else
+							remSecs = remSecs + rideToStep
+						end
+					elseif type(st.secs) == "number" then
+						remSecs = remSecs + st.secs
+					end
+					prevPt = FWC.Travel.Point(st.map, st.x, st.y) or prevPt
+				elseif type(st.secs) == "number" then
+					remSecs = remSecs + st.secs
+				elseif st.map and st.x and st.y then
+					local pt = FWC.Travel.Point(st.map, st.x, st.y)
+					if prevPt and pt then
+						remSecs = remSecs + FWC.Travel.Time(prevPt, pt)
+					end
+					if st.kind == "turnin" or st.kind == "questTurnin" then
+						remSecs = remSecs + 20
+					end
+					if pt then prevPt = pt end
+				end
+			end
+		end
+		local flightRem = 0
+		if onTaxi and activeFlight then
+			flightRem = math.max(0, math.floor(activeFlight.totalSecs - (GetTime() - activeFlight.startedAt) + 0.5))
+			remSecs = remSecs + flightRem
+		end
+		if remSecs > 0 then
+			guideFrame.Summary.Eta:SetText("Total remaining: ~" .. FWC.FormatTime(remSecs))
+		else
+			guideFrame.Summary.Eta:SetText("Total remaining: <1m")
+		end
+		if onTaxi and activeFlight and flightRem > 0 then
+			guideFrame.Summary.Speed:SetText("Flight: " .. FWC.FormatTime(flightRem))
+		else
+			guideFrame.Summary.Speed:SetText(speedLabel or "")
+		end
+		guideFrame.Summary:Show()
+		y = -23
+	elseif guideFrame.Summary then
+		guideFrame.Summary:Hide()
+	end
 	local full = false
 	for r = 1, MAX_ROWS do
 		local row = rows[r]
@@ -417,6 +520,8 @@ function Guide.StartPlan(plan, titleText)
 	FWC.charDB.routeTitle = titleText or "Writ Route"
 	FWC.charDB.manualSteps = {}
 	lastStepIdx = nil
+	activeFlight = nil
+	activeShip = nil
 	if FWC.charDB.pendingMail then
 		FWC.Print("|cffffd100Reminder:|r Check your mailbox before leaving town—you have uncollected AH purchases!")
 	end
@@ -428,6 +533,8 @@ function Guide.Clear()
 	FWC.charDB.route = {}
 	FWC.charDB.manualSteps = {}
 	lastStepIdx = nil
+	activeFlight = nil
+	activeShip = nil
 	SetWaypoint(nil)
 	Guide.Refresh()
 	FWC.Print("Route cleared.")

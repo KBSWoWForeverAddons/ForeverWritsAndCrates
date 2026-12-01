@@ -394,12 +394,15 @@ function Planner.BuildGuideSteps(startPt, route)
 				y = usedTp.dest.y,
 				destMap = usedTp.dest.map,
 				label = usedTp.name,
+				secs = usedTp.cast or 15,
 			}
 			prev = usedTp.dest
 		end
 
-		local travelSteps = FWC.Travel.Steps(prev, stop.pos)
+		local travelSteps, legSecs = FWC.Travel.Steps(prev, stop.pos)
+		local transitSecs = 0
 		for _, ts in ipairs(travelSteps) do
+			transitSecs = transitSecs + (ts.secs or 0)
 			if ts.kind == "fly" then
 				steps[#steps + 1] = {
 					kind = "fly",
@@ -409,6 +412,7 @@ function Planner.BuildGuideSteps(startPt, route)
 					y = ts.y,
 					destMap = ts.destMap,
 					label = ts.fromName,
+					secs = ts.secs or 0,
 				}
 			elseif ts.kind == "boat" or ts.kind == "zeppelin" then
 				steps[#steps + 1] = {
@@ -419,6 +423,7 @@ function Planner.BuildGuideSteps(startPt, route)
 					y = ts.y,
 					destMap = ts.destMap,
 					label = ts.label,
+					secs = ts.secs or 0,
 				}
 			elseif ts.kind == "road" then
 				steps[#steps + 1] = {
@@ -429,6 +434,7 @@ function Planner.BuildGuideSteps(startPt, route)
 					y = ts.y,
 					destMap = ts.destMap,
 					label = ts.label,
+					secs = ts.secs or 0,
 				}
 			end
 		end
@@ -463,6 +469,7 @@ function Planner.BuildGuideSteps(startPt, route)
 			end
 		end
 
+		local rideAndHandinSecs = math.max(HANDIN_SECS, math.floor(math.max(0, (legSecs or 0) - transitSecs) + HANDIN_SECS + 0.5))
 		if stop.kind == "quest" then
 			local tag = stop.isDungeon and "[Dungeon] " or ""
 			steps[#steps + 1] = {
@@ -474,6 +481,7 @@ function Planner.BuildGuideSteps(startPt, route)
 				y = stop.pos.y,
 				questID = stop.questID,
 				label = stop.title or "Quest Turn-in",
+				secs = rideAndHandinSecs,
 			}
 		else
 			local npcLabel = (loc and loc.npcName) or "Customer"
@@ -488,6 +496,7 @@ function Planner.BuildGuideSteps(startPt, route)
 				writID = stop.writ.id,
 				rep = stop.rep,
 				label = npcLabel,
+				secs = rideAndHandinSecs,
 			}
 		end
 		prev = stop.pos
