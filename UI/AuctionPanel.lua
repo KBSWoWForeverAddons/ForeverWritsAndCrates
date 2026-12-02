@@ -581,8 +581,28 @@ local function EnsurePanel()
 	bagBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	f.BagBtn = bagBtn
 
+	local autoFillChk = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+	autoFillChk:SetSize(20, 20)
+	autoFillChk:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 6, 4)
+	autoFillChk.Label = autoFillChk:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+	autoFillChk.Label:SetPoint("LEFT", autoFillChk, "RIGHT", 1, 0)
+	autoFillChk.Label:SetText("Auto-fill qty")
+	autoFillChk:SetScript("OnClick", function(self)
+		if FWC.db then
+			FWC.db.autoFillQty = self:GetChecked() and true or false
+		end
+	end)
+	autoFillChk:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:AddLine("Auto-fill AH Quantity", 1, 0.82, 0)
+		GameTooltip:AddLine("When checked, clicking a crate or writ in this panel automatically fills the required material quantity in the Auction House buy box. Uncheck to turn off completely (also toggleable via /fwc autofill).", 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	autoFillChk:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	f.AutoFillChk = autoFillChk
+
 	local source = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-	source:SetPoint("LEFT", f, "BOTTOMLEFT", 10, 15)
+	source:SetPoint("LEFT", autoFillChk.Label, "RIGHT", 8, 0)
 	source:SetPoint("RIGHT", bagBtn, "LEFT", -6, 0)
 	source:SetJustifyH("LEFT")
 	source:SetWordWrap(false)
@@ -677,6 +697,10 @@ function Panel.Refresh()
 			line2 = "Sorted by gold / 100 rep"
 		end
 		panelFrame.Status:SetText(line1 .. "\n" .. line2)
+	end
+
+	if panelFrame.AutoFillChk then
+		panelFrame.AutoFillChk:SetChecked(not FWC.db or FWC.db.autoFillQty ~= false)
 	end
 
 	local statsScope = isWrits and "writs" or (cMode == "bags" and "bagcrates" or "crates")

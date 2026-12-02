@@ -106,18 +106,15 @@ local function NeededCountIn(entry, itemID)
 	return nil
 end
 
+function Assist.IsAutoFillEnabled()
+	return not FWC.db or FWC.db.autoFillQty ~= false
+end
+
 local function WantedQuantity(itemID)
-	local count = activeEntry and NeededCountIn(activeEntry, itemID)
-	if count then return count end
-	for _, c in ipairs(FWC.Crates()) do
-		count = NeededCountIn(c, itemID)
-		if count then return count end
-	end
-	for _, w in ipairs(FWC.WritsList()) do
-		count = NeededCountIn(w, itemID)
-		if count then return count end
-	end
-	return nil
+	-- Only auto-fill quantities when the user explicitly clicked a crate or writ in our UI.
+	-- Never hijack normal Auction House searches for trade goods or crafting materials.
+	if not Assist.IsAutoFillEnabled() or not activeEntry then return nil end
+	return NeededCountIn(activeEntry, itemID)
 end
 
 local function IsDisplayReady(p)
@@ -165,6 +162,10 @@ ApplyQuantity = function(p)
 end
 
 local function TryApply()
+	if not Assist.IsAutoFillEnabled() then
+		pending = nil
+		return false
+	end
 	local p = pending
 	if not p or p.applied then return false end
 	if not IsDisplayReady(p) then return false end

@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.3.1] - 2026-12-02
+
+### Added
+- Added an **Auto-fill qty** checkbox at the bottom-left of the Auction House side panel (and a `/fwc autofill` slash command) so players can disable AH commodity quantity auto-fill completely.
+
+### Fixed
+- Fixed an issue where normal Auction House searches for common trade goods could trigger crate/writ quantity auto-fill; quantity auto-fill now only applies when you explicitly click a crate or writ from the Forever Writs and Crates UI.
+
 ## [v1.3.0] - 2026-12-01
 
 ### Added

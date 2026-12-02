@@ -135,6 +135,7 @@ function FWC.InitDB()
 	if db.writSort ~= "fastest" and db.writSort ~= "cheapest" and db.writSort ~= "nearbags" then db.writSort = "fastest" end
 	if db.crateMode ~= "all" and db.crateMode ~= "bags" then db.crateMode = "all" end
 	if db.autoQuest == nil then db.autoQuest = true end
+	if db.autoFillQty == nil then db.autoFillQty = true end
 	if db.includeCompletedQuests == nil then db.includeCompletedQuests = true end
 	db.realms = type(db.realms) == "table" and db.realms or {}
 	db.learnedLocations = type(db.learnedLocations) == "table" and db.learnedLocations or {}
@@ -993,6 +994,7 @@ local function PrintHelp()
 	FWC.Print("  |cffffd100/fwc scan [crates|bagcrates|writs|all]|r - scan Auction House prices")
 	FWC.Print("  |cffffd100/fwc quests|r - toggle including completed quest turn-ins in routes")
 	FWC.Print("  |cffffd100/fwc auto|r - toggle auto-accept & auto-turn-in for writs")
+	FWC.Print("  |cffffd100/fwc autofill|r - toggle auto-filling AH commodity quantities")
 	FWC.Print("  |cffffd100/fwc minimap|r - show or hide the minimap button")
 	FWC.Print("  |cffffd100/fwc reset|r - clear scanned prices for this realm")
 end
@@ -1053,6 +1055,10 @@ SlashCmdList["FOREVERWRITS"] = function(msg)
 	elseif cmd == "auto" then
 		FWC.db.autoQuest = not FWC.db.autoQuest
 		FWC.Print("Auto-accept and auto-turn-in for writs: %s.", FWC.db.autoQuest and "|cff40ff40ON|r" or "|cffff4040OFF|r")
+	elseif cmd == "autofill" then
+		FWC.db.autoFillQty = not FWC.db.autoFillQty
+		FWC.Print("AH quantity auto-fill: %s.", FWC.db.autoFillQty and "|cff40ff40ON|r" or "|cffff4040OFF|r")
+		FWC.RefreshUI()
 	elseif cmd == "minimap" then
 		if FWC.MinimapButton then FWC.MinimapButton.Toggle() end
 	elseif cmd == "reset" then
