@@ -9,6 +9,53 @@ V.RECEIPT_BASE_SECS = 30
 V.RECEIPT_STAMP_SECS = 5
 V.RECEIPT_FAVOR_CRATE_SECS = 10
 
+local sortedExactCache = setmetatable({}, { __mode = "k" })
+
+local function GetSortedExact(entry)
+	local raw = entry and entry.exact
+	if type(raw) ~= "table" then return nil end
+	local cached = sortedExactCache[raw]
+	if cached then return cached end
+	local levels = {}
+	for i = 1, #raw do
+		local lvl = raw[i]
+		if type(lvl.unit) == "number" and type(lvl.qty) == "number" and lvl.qty > 0 then
+			levels[#levels + 1] = lvl
+		end
+	end
+	table.sort(levels, function(a, b)
+		if a.unit ~= b.unit then return a.unit < b.unit end
+		return a.qty < b.qty
+	end)
+	sortedExactCache[raw] = levels
+	return levels
+end
+
+local function QuoteCostOnly(entry, count)
+	if type(entry) ~= "table" then return nil, false end
+	if type(entry.exact) == "table" then
+		local levels = GetSortedExact(entry)
+		local got, cost = 0, 0
+		for i = 1, #levels do
+			local lvl = levels[i]
+			if got >= count then break end
+			local take = lvl.whole and lvl.qty or math.min(count - got, lvl.qty)
+			got = got + take
+			cost = cost + take * lvl.unit
+		end
+		if got >= count then return cost, false end
+		return nil, false
+	end
+	local qty = tonumber(entry.qty)
+	if qty == nil and type(entry.min) == "number" then
+		return entry.min * count, true
+	end
+	if type(entry.min) == "number" and (qty or 0) >= count then
+		return entry.min * count, true
+	end
+	return nil, false
+end
+
 function V.Quote(entry, count)
 	local q = { count = count, exact = false, listed = false }
 	if type(entry) ~= "table" then
@@ -21,18 +68,10 @@ function V.Quote(entry, count)
 
 	if type(entry.exact) == "table" then
 		q.exact = true
-		local levels = {}
-		for _, lvl in ipairs(entry.exact) do
-			if type(lvl.unit) == "number" and type(lvl.qty) == "number" and lvl.qty > 0 then
-				levels[#levels + 1] = lvl
-			end
-		end
-		table.sort(levels, function(a, b)
-			if a.unit ~= b.unit then return a.unit < b.unit end
-			return a.qty < b.qty
-		end)
+		local levels = GetSortedExact(entry)
 		local got, cost = 0, 0
-		for _, lvl in ipairs(levels) do
+		for i = 1, #levels do
+			local lvl = levels[i]
 			if got >= count then break end
 			local take = lvl.whole and lvl.qty or math.min(count - got, lvl.qty)
 			got = got + take
@@ -310,12 +349,23 @@ function V.PlanFavor(book, targetFavor)
 		local total, est = 0, false
 		for _, part in ipairs(offer.items) do
 			local entry = book.items[part.id]
+			if type(entry) ~= "table" then return nil end
 			local have = used[part.id] or 0
-			local after = V.Quote(entry, have + part.count)
-			if not after.cost then return nil end
-			local before = have > 0 and V.Quote(entry, have) or nil
-			total = total + after.cost - (before and before.cost or 0)
-			if not after.exact then est = true end
+			if type(entry.exact) ~= "table" then
+				local qty = tonumber(entry.qty)
+				if type(entry.min) == "number" and (qty == nil or qty >= (have + part.count)) then
+					total = total + entry.min * part.count
+					est = true
+				else
+					return nil
+				end
+			else
+				local afterCost, afterEst = QuoteCostOnly(entry, have + part.count)
+				if not afterCost then return nil end
+				local beforeCost = have > 0 and QuoteCostOnly(entry, have) or 0
+				total = total + afterCost - (beforeCost or 0)
+				if afterEst then est = true end
+			end
 		end
 		return total, est
 	end
@@ -333,8 +383,31 @@ function V.PlanFavor(book, targetFavor)
 			end
 		end
 		if not best then break end
+
+		local take = 1
+		local allFlat = true
 		for _, part in ipairs(best.items) do
-			used[part.id] = (used[part.id] or 0) + part.count
+			local e = book.items[part.id]
+			if type(e) ~= "table" or type(e.exact) == "table" then
+				allFlat = false
+				break
+			end
+		end
+		if allFlat then
+			local maxTake = math.ceil((targetFavor - plan.achieved) / best.value)
+			for _, part in ipairs(best.items) do
+				local e = book.items[part.id]
+				local qty = tonumber(e.qty)
+				if qty ~= nil then
+					local avail = math.max(0, qty - (used[part.id] or 0))
+					maxTake = math.min(maxTake, math.floor(avail / part.count))
+				end
+			end
+			take = math.max(1, math.floor(maxTake))
+		end
+
+		for _, part in ipairs(best.items) do
+			used[part.id] = (used[part.id] or 0) + part.count * take
 		end
 		local pick = byOffer[best]
 		if not pick then
@@ -342,11 +415,13 @@ function V.PlanFavor(book, targetFavor)
 			byOffer[best] = pick
 			plan.picks[#plan.picks + 1] = pick
 		end
-		pick.n = pick.n + 1
-		pick.cost = pick.cost + bestCost
-		pick.value = pick.value + best.value
-		plan.cost = plan.cost + bestCost
-		plan.achieved = plan.achieved + best.value
+		local addCost = bestCost * take
+		local addVal = best.value * take
+		pick.n = pick.n + take
+		pick.cost = pick.cost + addCost
+		pick.value = pick.value + addVal
+		plan.cost = plan.cost + addCost
+		plan.achieved = plan.achieved + addVal
 		if bestEst then plan.estimate = true end
 	end
 	plan.complete = plan.achieved >= targetFavor
@@ -375,11 +450,19 @@ end
 
 local function MarginalItemCost(book, usedAH, itemID, count)
 	local entry = book.items[itemID]
+	if type(entry) ~= "table" then return nil end
 	local have = usedAH[itemID] or 0
-	local after = V.Quote(entry, have + count)
-	if not after.cost then return nil end
-	local before = have > 0 and V.Quote(entry, have) or nil
-	return after.cost - (before and before.cost or 0), (not after.exact)
+	if type(entry.exact) ~= "table" then
+		local qty = tonumber(entry.qty)
+		if type(entry.min) == "number" and (qty == nil or qty >= (have + count)) then
+			return entry.min * count, true
+		end
+		return nil
+	end
+	local afterCost, est = QuoteCostOnly(entry, have + count)
+	if not afterCost then return nil end
+	local beforeCost = have > 0 and QuoteCostOnly(entry, have) or 0
+	return afterCost - (beforeCost or 0), est
 end
 
 function V.PlanReceipts(book, repNeeded)
@@ -530,9 +613,24 @@ function V.PlanReceipts(book, repNeeded)
 
 			if bestKind == "bag" then
 				local c, b, itemID, favor = bestData.crate, bestData.bundle, bestData.item, bestData.favor
-				bagPool[c.id] = bagPool[c.id] - 1
-				bagTotal = bagTotal - 1
-				usedAH[itemID] = (usedAH[itemID] or 0) + b.count
+				local take = 1
+				local mEntry = book.items[itemID]
+				if bagTotal > R and type(mEntry) == "table" and type(mEntry.exact) ~= "table" then
+					local maxTake = math.min(
+						math.ceil((favorToEarn - plan.favorEarned) / favor),
+						bagPool[c.id],
+						bagTotal - R
+					)
+					local mAvail = math.floor(AvailableStock(mEntry, usedAH[itemID] or 0) / b.count)
+					maxTake = math.min(maxTake, mAvail)
+					if remAHCrates ~= math.huge then
+						maxTake = math.min(maxTake, (bagTotal + remAHCrates) - R)
+					end
+					take = math.max(1, math.floor(maxTake))
+				end
+				bagPool[c.id] = bagPool[c.id] - take
+				bagTotal = bagTotal - take
+				usedAH[itemID] = (usedAH[itemID] or 0) + b.count * take
 				local key = c.id .. ":" .. itemID
 				local pick = bagFavorByKey[key]
 				if not pick then
@@ -540,16 +638,32 @@ function V.PlanReceipts(book, repNeeded)
 					bagFavorByKey[key] = pick
 					plan.bagFavorPicks[#plan.bagFavorPicks + 1] = pick
 				end
-				pick.n = pick.n + 1
-				pick.cost = pick.cost + bestCost
-				pick.favor = pick.favor + favor
-				plan.bagFavorCount = plan.bagFavorCount + 1
-				plan.favorCost = plan.favorCost + bestCost
-				plan.favorEarned = plan.favorEarned + favor
+				local addCost = bestCost * take
+				local addFavor = favor * take
+				pick.n = pick.n + take
+				pick.cost = pick.cost + addCost
+				pick.favor = pick.favor + addFavor
+				plan.bagFavorCount = plan.bagFavorCount + take
+				plan.favorCost = plan.favorCost + addCost
+				plan.favorEarned = plan.favorEarned + addFavor
 			else
 				local offer = bestData
-				usedAH[offer.entry.id] = (usedAH[offer.entry.id] or 0) + 1
-				usedAH[offer.item] = (usedAH[offer.item] or 0) + offer.bundle.count
+				local take = 1
+				local cEntry = book.items[offer.entry.id]
+				local mEntry = book.items[offer.item]
+				if type(cEntry) == "table" and type(cEntry.exact) ~= "table"
+					and type(mEntry) == "table" and type(mEntry.exact) ~= "table" then
+					local maxTake = math.ceil((favorToEarn - plan.favorEarned) / offer.value)
+					local cAvail = AvailableStock(cEntry, usedAH[offer.entry.id] or 0)
+					local mAvail = math.floor(AvailableStock(mEntry, usedAH[offer.item] or 0) / offer.bundle.count)
+					maxTake = math.min(maxTake, cAvail, mAvail)
+					if remAHCrates ~= math.huge then
+						maxTake = math.min(maxTake, (bagTotal + remAHCrates) - R)
+					end
+					take = math.max(1, math.floor(maxTake))
+				end
+				usedAH[offer.entry.id] = (usedAH[offer.entry.id] or 0) + take
+				usedAH[offer.item] = (usedAH[offer.item] or 0) + offer.bundle.count * take
 				local key = offer.entry.id .. ":" .. offer.item
 				local pick = buyFavorByKey[key]
 				if not pick then
@@ -557,12 +671,14 @@ function V.PlanReceipts(book, repNeeded)
 					buyFavorByKey[key] = pick
 					plan.buyFavorPicks[#plan.buyFavorPicks + 1] = pick
 				end
-				pick.n = pick.n + 1
-				pick.cost = pick.cost + bestCost
-				pick.favor = pick.favor + offer.value
-				plan.buyFavorCount = plan.buyFavorCount + 1
-				plan.favorCost = plan.favorCost + bestCost
-				plan.favorEarned = plan.favorEarned + offer.value
+				local addCost = bestCost * take
+				local addFavor = offer.value * take
+				pick.n = pick.n + take
+				pick.cost = pick.cost + addCost
+				pick.favor = pick.favor + addFavor
+				plan.buyFavorCount = plan.buyFavorCount + take
+				plan.favorCost = plan.favorCost + addCost
+				plan.favorEarned = plan.favorEarned + addFavor
 			end
 			if bestEst then plan.estimate = true end
 		end

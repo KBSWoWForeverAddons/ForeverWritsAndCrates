@@ -119,7 +119,7 @@ local refreshQueued = false
 function FWC.RefreshUI()
 	if refreshQueued then return end
 	refreshQueued = true
-	FWC.After(0.1, function()
+	FWC.After(0.2, function()
 		refreshQueued = false
 		if FWC.AuctionPanel and FWC.AuctionPanel.Refresh then FWC.AuctionPanel.Refresh() end
 		if FWC.PlannerWindow and FWC.PlannerWindow.Refresh then FWC.PlannerWindow.Refresh() end
@@ -282,8 +282,14 @@ function FWC.EntryItemIDs(entry)
 	return ids
 end
 
+local cachedAllItemIDs = {}
+local relevantItemSet = nil
+
 function FWC.AllItemIDs(scope)
 	scope = scope or "all"
+	if scope ~= "bagcrates" and cachedAllItemIDs[scope] then
+		return cachedAllItemIDs[scope]
+	end
 	local ids, seen = {}, {}
 	local function addEntry(entry)
 		for _, id in ipairs(FWC.EntryItemIDs(entry)) do
@@ -302,7 +308,23 @@ function FWC.AllItemIDs(scope)
 		for _, w in ipairs(FWC.WritsList()) do addEntry(w) end
 	end
 	table.sort(ids)
+	if scope ~= "bagcrates" and #ids > 0 then
+		cachedAllItemIDs[scope] = ids
+	end
 	return ids
+end
+
+local function GetRelevantItemSet()
+	if relevantItemSet then return relevantItemSet end
+	local ids = FWC.AllItemIDs("all")
+	if #ids == 0 then return nil end
+	local set = {}
+	for i = 1, #ids do
+		set[ids[i]] = true
+	end
+	set[FWC.RECEIPT_ITEM] = true
+	relevantItemSet = set
+	return set
 end
 
 --------------------------------------------------------------------------------
@@ -412,14 +434,39 @@ local function OnItemLoaded(itemID, success)
 end
 FWC.On("ITEM_DATA_LOAD_RESULT", OnItemLoaded)
 FWC.On("GET_ITEM_INFO_RECEIVED", OnItemLoaded)
+local lastRelevantCounts = nil
 FWC.On("BAG_UPDATE_DELAYED", function()
 	bagCounts = nil
-	FWC.bagVersion = (FWC.bagVersion or 0) + 1
-	FWC.RefreshUI()
+	local counts = RebuildBagCounts()
+	bagCounts = counts
+	local set = GetRelevantItemSet()
+	if not set or not counts then
+		FWC.bagVersion = (FWC.bagVersion or 0) + 1
+		FWC.RefreshUI()
+		return
+	end
+	local changed = (lastRelevantCounts == nil)
+	if not changed then
+		for id in pairs(set) do
+			if (counts[id] or 0) ~= (lastRelevantCounts[id] or 0) then
+				changed = true
+				break
+			end
+		end
+	end
+	if changed then
+		lastRelevantCounts = lastRelevantCounts or {}
+		wipe(lastRelevantCounts)
+		for id in pairs(set) do
+			local c = counts[id]
+			if c and c > 0 then lastRelevantCounts[id] = c end
+		end
+		FWC.bagVersion = (FWC.bagVersion or 0) + 1
+		FWC.RefreshUI()
+	end
 end)
 FWC.On("BAG_UPDATE", function()
 	bagCounts = nil
-	FWC.bagVersion = (FWC.bagVersion or 0) + 1
 end)
 FWC.On("UPDATE_FACTION", function()
 	FWC.stateVersion = (FWC.stateVersion or 0) + 1

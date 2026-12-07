@@ -962,7 +962,7 @@ local function RefreshGoalHeader(f, isScanning)
 end
 
 function Panel.Refresh()
-	if not panelFrame then return end
+	if not panelFrame or not panelFrame:IsShown() then return end
 	local tab = ActiveTab()
 	local isScanning = FWC.Scanner.IsRunning()
 	panelFrame.ScanBtn:SetText(isScanning and "Stop" or "Scan")
@@ -1059,19 +1059,23 @@ function Panel.Toggle()
 end
 
 local function OnAHReady()
-	if not AuctionHouseFrame then return end
+	if not AuctionHouseFrame then return false end
 	EnsureButton()
 	EnsurePanel()
 	if FWC.BrowseAssist then FWC.BrowseAssist.Install() end
-	if FWC.db and FWC.db.panelShown then Panel.Show() end
+	if FWC.db and FWC.db.panelShown then
+		Panel.Show()
+		return true
+	end
+	return false
 end
 
 FWC.On("ADDON_LOADED", function(name)
 	if name == "Blizzard_AuctionHouseUI" then OnAHReady() end
 end)
 FWC.On("AUCTION_HOUSE_SHOW", function()
-	OnAHReady()
-	FWC.RefreshUI()
+	local refreshed = OnAHReady()
+	if not refreshed then FWC.RefreshUI() end
 end)
 
 if C_AddOns and C_AddOns.IsAddOnLoaded then

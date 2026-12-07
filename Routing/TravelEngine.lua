@@ -18,6 +18,10 @@ local builtSide = nil
 local builtRideSpeed = nil
 local lastMountedSpeed = nil
 local distCache = {}
+local nodeDistCache = {}
+local cachedSpeed, cachedSpeedLabel, cachedSpeedAt, cachedMountBracket = nil, nil, nil, nil
+local SPEED_CACHE_TTL = 2.0
+local sIdx, sCost, eIdx, eCost = {}, {}, {}, {}
 
 local function IsSpellKnownFast(spellID)
 	if C_SpellBook and C_SpellBook.IsSpellKnown then
@@ -74,22 +78,35 @@ local function SampleMountedSpeed()
 	if not FWC.SafeCall(IsMounted) then return end
 	if GetUnitSpeed then
 		local okS, _, run = pcall(GetUnitSpeed, "player")
-		if okS and type(run) == "number" and run >= 9.0 and run <= 18.0 then
+		if okS and type(run) == "number" and not (issecretvalue and issecretvalue(run)) and run >= 9.0 and run <= 18.0 then
 			lastMountedSpeed = run
 		end
 	end
 end
 
 -- Detects the player's best available outdoor ground travel speed (yards/s) and a short label.
-function Travel.PlayerGroundSpeed()
+function Travel.PlayerGroundSpeed(forceRefresh)
 	SampleMountedSpeed()
+	local mountBracket = (lastMountedSpeed and lastMountedSpeed >= 13.5 and 2)
+		or (lastMountedSpeed and lastMountedSpeed >= 10.5 and 1)
+		or 0
+	local now = GetTime and GetTime() or 0
+	if not forceRefresh and cachedSpeed and cachedSpeedAt and (now - cachedSpeedAt) < SPEED_CACHE_TTL and mountBracket == cachedMountBracket then
+		return cachedSpeed, cachedSpeedLabel
+	end
+
+	local function ReturnSpeed(spd, lbl)
+		cachedSpeed, cachedSpeedLabel, cachedSpeedAt, cachedMountBracket = spd, lbl, now, mountBracket
+		return spd, lbl
+	end
+
 	local ridingRank = GetRidingSkillRank()
 
 	if lastMountedSpeed and lastMountedSpeed >= 13.5 then
-		return BASE_RUN_SPEED * 2.0, "100% mount"
+		return ReturnSpeed(BASE_RUN_SPEED * 2.0, "100% mount")
 	end
 	if lastMountedSpeed and lastMountedSpeed >= 10.5 then
-		return BASE_RUN_SPEED * 1.6, "60% mount"
+		return ReturnSpeed(BASE_RUN_SPEED * 1.6, "60% mount")
 	end
 
 	-- 1. 100% Epic Mount (+100% = 14.0 yd/s)
@@ -101,7 +118,7 @@ function Travel.PlayerGroundSpeed()
 		or IsSpellKnownFast(23214) -- Paladin: Summon Charger
 		or IsSpellKnownFast(23161) -- Warlock: Summon Dreadsteed
 	then
-		return BASE_RUN_SPEED * 2.0, "100% mount"
+		return ReturnSpeed(BASE_RUN_SPEED * 2.0, "100% mount")
 	end
 
 	-- 2. 60% Normal Mount (+60% = 11.2 yd/s)
@@ -110,15 +127,15 @@ function Travel.PlayerGroundSpeed()
 		or IsSpellKnownFast(13819) -- Paladin: Summon Warhorse
 		or IsSpellKnownFast(5784)  -- Warlock: Summon Felsteed
 	then
-		return BASE_RUN_SPEED * 1.6, "60% mount"
+		return ReturnSpeed(BASE_RUN_SPEED * 1.6, "60% mount")
 	end
 
 	-- 3. +40% Class Travel Forms (9.8 yd/s)
 	if IsSpellKnownFast(783) then
-		return BASE_RUN_SPEED * 1.4, "Travel Form"
+		return ReturnSpeed(BASE_RUN_SPEED * 1.4, "Travel Form")
 	end
 	if IsSpellKnownFast(2645) then
-		return BASE_RUN_SPEED * 1.4, "Ghost Wolf"
+		return ReturnSpeed(BASE_RUN_SPEED * 1.4, "Ghost Wolf")
 	end
 
 	-- 4. Hunter Aspects (+30%, or +33% / +36% with Pathfinding / Improved Aspect of the Cheetah)
@@ -136,9 +153,9 @@ function Travel.PlayerGroundSpeed()
 		local bonus = 0.30 + math.min(2, pfRank) * 0.03
 		if pfRank >= 1 then
 			local baseName = hasPack and "Imp. Pack" or "Imp. Cheetah"
-			return BASE_RUN_SPEED * (1 + bonus), string.format("%s (%d%%)", baseName, math.floor(bonus * 100 + 0.5))
+			return ReturnSpeed(BASE_RUN_SPEED * (1 + bonus), string.format("%s (%d%%)", baseName, math.floor(bonus * 100 + 0.5)))
 		end
-		return BASE_RUN_SPEED * 1.30, hasPack and "Aspect of the Pack" or "Aspect of the Cheetah"
+		return ReturnSpeed(BASE_RUN_SPEED * 1.30, hasPack and "Aspect of the Pack" or "Aspect of the Cheetah")
 	end
 
 	-- 5. Druid Cat Form (768) with Feral Swiftness (+15% at 1/2, +30% at 2/2) if no Travel Form yet
@@ -152,14 +169,14 @@ function Travel.PlayerGroundSpeed()
 			fsRank = GetTalentRankByName("feral swiftness")
 		end
 		if fsRank >= 2 then
-			return BASE_RUN_SPEED * 1.30, "Cat Form (30%)"
+			return ReturnSpeed(BASE_RUN_SPEED * 1.30, "Cat Form (30%)")
 		elseif fsRank == 1 then
-			return BASE_RUN_SPEED * 1.15, "Cat Form (15%)"
+			return ReturnSpeed(BASE_RUN_SPEED * 1.15, "Cat Form (15%)")
 		end
 	end
 
 	-- 6. Base walking/running speed (7.0 yd/s)
-	return BASE_RUN_SPEED, "On foot"
+	return ReturnSpeed(BASE_RUN_SPEED, "On foot")
 end
 
 local function GetHBD()
@@ -251,11 +268,16 @@ function Travel.Reset()
 	graphByZone = nil
 	builtSide = nil
 	builtRideSpeed = nil
+	cachedSpeed = nil
+	cachedSpeedLabel = nil
+	cachedSpeedAt = nil
+	cachedMountBracket = nil
 	wipe(distCache)
+	wipe(nodeDistCache)
 end
 
 local function CheckSpeedChange()
-	local spd = Travel.PlayerGroundSpeed()
+	local spd = Travel.PlayerGroundSpeed(true)
 	if builtRideSpeed and builtRideSpeed ~= spd then
 		Travel.Reset()
 		if FWC.RoutePlanner and FWC.RoutePlanner.InvalidateCache then
@@ -287,6 +309,7 @@ local function BuildGraph()
 		return graphNodes, graphByZone
 	end
 	wipe(distCache)
+	wipe(nodeDistCache)
 
 	local nodes = {}
 	local byZone = {}
@@ -592,15 +615,122 @@ local function RunDijkstra(startPt, endPt)
 	return dist[endIdx], steps
 end
 
+local function GetNodeDists(startIdx, nodes)
+	local cached = nodeDistCache[startIdx]
+	if cached then return cached end
+
+	local N = #nodes
+	local dist = {}
+	local visited = {}
+	for i = 1, N do dist[i] = math.huge end
+	dist[startIdx] = 0
+
+	for _ = 1, N do
+		local u, bestD = nil, math.huge
+		for i = 1, N do
+			if not visited[i] and dist[i] < bestD then
+				u, bestD = i, dist[i]
+			end
+		end
+		if not u then break end
+		visited[u] = true
+		local edges = nodes[u] and nodes[u].edges
+		if edges then
+			for i = 1, #edges do
+				local e = edges[i]
+				local nd = bestD + e.cost
+				if nd < dist[e.to] then
+					dist[e.to] = nd
+				end
+			end
+		end
+	end
+
+	nodeDistCache[startIdx] = dist
+	return dist
+end
+
+local function GetAccessNodes(pt, nodes, byZone, rideSpeed, outIdx, outCost)
+	local count = 0
+	local zoneNodes = byZone[pt.map]
+	if zoneNodes and #zoneNodes > 0 then
+		for i = 1, #zoneNodes do
+			local n = zoneNodes[i]
+			if n.inst == pt.inst then
+				count = count + 1
+				outIdx[count] = n.idx
+				outCost[count] = Travel.Distance(pt, n) / rideSpeed * 1.15
+			end
+		end
+		return count
+	end
+
+	local d1, d2, d3 = math.huge, math.huge, math.huge
+	local i1, i2, i3 = nil, nil, nil
+	for i = 1, #nodes do
+		local n = nodes[i]
+		if n.inst == pt.inst then
+			local d = Travel.Distance(pt, n)
+			if d < d1 then
+				d3, i3 = d2, i2
+				d2, i2 = d1, i1
+				d1, i1 = d, n.idx
+			elseif d < d2 then
+				d3, i3 = d2, i2
+				d2, i2 = d, n.idx
+			elseif d < d3 then
+				d3, i3 = d, n.idx
+			end
+		end
+	end
+	if i1 then count = count + 1; outIdx[count] = i1; outCost[count] = d1 / rideSpeed * 1.25 end
+	if i2 then count = count + 1; outIdx[count] = i2; outCost[count] = d2 / rideSpeed * 1.25 end
+	if i3 then count = count + 1; outIdx[count] = i3; outCost[count] = d3 / rideSpeed * 1.25 end
+	return count
+end
+
 function Travel.Time(startPt, endPt)
 	if not (startPt and endPt) then return 600 end
-	local k = string.format("%d:%.0f:%.0f>%d:%.0f:%.0f",
-		startPt.map or 0, startPt.x or 0, startPt.y or 0,
-		endPt.map or 0, endPt.x or 0, endPt.y or 0)
-	if distCache[k] then return distCache[k] end
-	local secs = RunDijkstra(startPt, endPt)
-	distCache[k] = secs
-	return secs
+	local k1 = (startPt.map or 0) * 1000000 + math.floor((startPt.x or 0) + 0.5) * 1000 + math.floor((startPt.y or 0) + 0.5)
+	local k2 = (endPt.map or 0) * 1000000 + math.floor((endPt.x or 0) + 0.5) * 1000 + math.floor((endPt.y or 0) + 0.5)
+	local row = distCache[k1]
+	if row and row[k2] then return row[k2] end
+
+	local rideSpeed = Travel.PlayerGroundSpeed()
+	local best = math.huge
+	if startPt.map == endPt.map and startPt.inst == endPt.inst then
+		local distYds = Travel.Distance(startPt, endPt)
+		local direct = distYds / rideSpeed * 1.1
+		if direct < 120 then
+			if not row then row = {}; distCache[k1] = row end
+			row[k2] = direct
+			return direct
+		end
+		best = distYds / rideSpeed * 1.15
+	end
+
+	local nodes, byZone = BuildGraph()
+	local sCount = GetAccessNodes(startPt, nodes, byZone, rideSpeed, sIdx, sCost)
+	local eCount = GetAccessNodes(endPt, nodes, byZone, rideSpeed, eIdx, eCost)
+	if sCount > 0 and eCount > 0 then
+		for i = 1, sCount do
+			local dRow = GetNodeDists(sIdx[i], nodes)
+			local sc = sCost[i]
+			if sc < best then
+				for j = 1, eCount do
+					local cand = sc + dRow[eIdx[j]] + eCost[j]
+					if cand < best then
+						best = cand
+					end
+				end
+			end
+		end
+	end
+
+	if best == math.huge then best = 900 end
+	if not row then row = {}; distCache[k1] = row end
+	row[k2] = best
+	return best
 end
 
 function Travel.Steps(startPt, endPt)

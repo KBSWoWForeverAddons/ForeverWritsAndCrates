@@ -69,13 +69,41 @@ local function GetAzerothZoneMaps()
 	return cachedZoneMaps
 end
 
+local questTurnInCache = {}
+local QUEST_CACHE_TTL = 30
+
+local function ClearQuestCache()
+	wipe(questTurnInCache)
+end
+Planner.ClearQuestCache = ClearQuestCache
+
+if FWC.On then
+	FWC.On("QUEST_ACCEPTED", ClearQuestCache)
+	FWC.On("QUEST_REMOVED", ClearQuestCache)
+	FWC.On("QUEST_TURNED_IN", ClearQuestCache)
+	FWC.On("QUEST_LOG_UPDATE", ClearQuestCache)
+end
+
 local function LocateQuestTurnIn(questID)
+	local now = GetTime and GetTime() or 0
+	local cached = questTurnInCache[questID]
+	if cached and (now - cached.at) < QUEST_CACHE_TTL then
+		if cached.map then
+			return cached.map, cached.x, cached.y
+		end
+		return nil
+	end
+
 	-- 1. Primary: Blizzard's waypoint API (returns exact turn-in zone & coords for completed quests)
 	if C_QuestLog and C_QuestLog.GetNextWaypoint then
 		local ok, mapID, x, y = pcall(C_QuestLog.GetNextWaypoint, questID)
 		if ok and type(mapID) == "number" and type(x) == "number" and type(y) == "number" then
 			local z = FWC.Travel.ZoneOf(mapID)
-			return z or mapID, math.floor(x * 1000 + 0.5) / 10, math.floor(y * 1000 + 0.5) / 10
+			local rm = z or mapID
+			local rx = math.floor(x * 1000 + 0.5) / 10
+			local ry = math.floor(y * 1000 + 0.5) / 10
+			questTurnInCache[questID] = { map = rm, x = rx, y = ry, at = now }
+			return rm, rx, ry
 		end
 	end
 	-- 2. Fallback: scan Azeroth zone maps for the quest's turn-in pin
@@ -99,9 +127,12 @@ local function LocateQuestTurnIn(questID)
 			end
 		end
 		if bestMap and bestX and bestY then
-			return FWC.Travel.ZoneOf(bestMap) or bestMap, bestX, bestY
+			local rm = FWC.Travel.ZoneOf(bestMap) or bestMap
+			questTurnInCache[questID] = { map = rm, x = bestX, y = bestY, at = now }
+			return rm, bestX, bestY
 		end
 	end
+	questTurnInCache[questID] = { map = false, at = now }
 	return nil
 end
 Planner.LocateQuestTurnIn = LocateQuestTurnIn
@@ -260,21 +291,27 @@ local function OptimizeOrder(startPt, stops)
 	end
 
 	-- 2. 2-opt local search
+	local function ReverseDelta(o, i, j)
+		local a = (i == 1) and 1 or o[i - 1]
+		local b = o[j + 1]
+		local oldCost = T[a][o[i]] + (b and T[o[j]][b] or 0)
+		local newCost = T[a][o[j]] + (b and T[o[i]][b] or 0)
+		for k = i, j - 1 do
+			oldCost = oldCost + T[o[k]][o[k + 1]]
+			newCost = newCost + T[o[k + 1]][o[k]]
+		end
+		return newCost - oldCost
+	end
+
 	local improved, passes = true, 0
 	while improved and passes < 40 do
 		improved, passes = false, passes + 1
-		local curLen = PathLen(order)
 		for i = 1, n - 1 do
 			for j = i + 1, n do
-				local a, b = i, j
-				while a < b do order[a], order[b] = order[b], order[a]; a = a + 1; b = b - 1 end
-				local newLen = PathLen(order)
-				if newLen < curLen - 0.5 then
-					curLen = newLen
-					improved = true
-				else
-					a, b = i, j
+				if ReverseDelta(order, i, j) < -0.5 then
+					local a, b = i, j
 					while a < b do order[a], order[b] = order[b], order[a]; a = a + 1; b = b - 1 end
+					improved = true
 				end
 			end
 		end
@@ -617,7 +654,7 @@ local function BuildCheapestSet(cands, needRep)
 				local v = math.min(U, u + r)
 				if dp[u] + c.cost < ndp[v] then
 					ndp[v] = dp[u] + c.cost
-					pk[v] = { c = c, from = u }
+					pk[v] = u
 				end
 			end
 		end
@@ -629,10 +666,10 @@ local function BuildCheapestSet(cands, needRep)
 	while u > 0 and dp[u] == INF do u = u - 1 end
 	local out = {}
 	for ci = #cands, 1, -1 do
-		local p = picks[ci][u]
-		if p then
-			out[#out + 1] = p.c
-			u = p.from
+		local prevU = picks[ci][u]
+		if prevU ~= nil then
+			out[#out + 1] = cands[ci]
+			u = prevU
 		end
 	end
 	return out
@@ -859,7 +896,7 @@ function Planner.PlanForStanding(targetStanding)
 			method = "writs",
 			kind = kind,
 			route = ordered,
-			steps = Planner.BuildGuideSteps(startPt, ordered),
+			steps = nil,
 			rep = rep,
 			cost = cost,
 			secs = secs,

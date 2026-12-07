@@ -523,7 +523,12 @@ end
 function Guide.StartPlan(plan, titleText)
 	EnsureFrames()
 	if not FWC.charDB then return end
-	FWC.charDB.route = plan.steps or {}
+	local steps = plan and plan.steps
+	if not steps and plan and plan.route and FWC.RoutePlanner and FWC.RoutePlanner.BuildGuideSteps then
+		steps = FWC.RoutePlanner.BuildGuideSteps(plan.start, plan.route)
+		plan.steps = steps
+	end
+	FWC.charDB.route = steps or {}
 	FWC.charDB.routeTitle = titleText or "Writ Route"
 	FWC.charDB.manualSteps = {}
 	lastStepIdx = nil

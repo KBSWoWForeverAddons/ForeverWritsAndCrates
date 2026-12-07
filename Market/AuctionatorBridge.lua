@@ -7,7 +7,7 @@ local Bridge = {}
 FWC.AuctionatorBridge = Bridge
 
 local DAY_SECONDS = 86400
-local CACHE_TTL = 5
+local CACHE_TTL = 60
 
 local cachedView = nil
 local hookedBus = nil
