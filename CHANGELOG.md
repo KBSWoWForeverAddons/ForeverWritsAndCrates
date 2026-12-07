@@ -1,5 +1,10 @@
 # Changelog
 
+## [v1.4.2] - 2026-12-07
+
+### Fixed
+- Fixed a Lua error (`attempt to index a nil value` in `RoutePlanner.lua`) when opening the Planner window while the player's map position is unavailable (such as inside an instance, dungeon, or battleground).
+
 ## [v1.4.1] - 2026-12-07
 
 ### Fixed
