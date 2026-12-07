@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.4.1] - 2026-12-07
+
+### Fixed
+- **Eliminated multi-second freezes at the Auction House and during normal gameplay:** Precomputed/cached travel-graph node shortest paths, bulk-chunked flat-price Forged Delivery Receipt & Merchant's Favor calculations, cached exact AH tier sorting, removed thousands of temporary table/string allocations per refresh, and deferred guide-step construction until you actually start a route.
+- **Stopped unrelated bag/gear changes from triggering refreshes:** Moving or equipping non-writ/crate items (such as swapping gear or looting normal items) no longer invalidates route caches or rebuilds the Auction House panel, and hidden panels now skip background refreshes.
+- **Cached quest turn-in lookups:** Avoided repeatedly scanning all Azeroth zone maps when a completed quest has no waypoint returned by `GetNextWaypoint`.
+- **Fixed Lua errors on WoW: Forever while mounted:** Guarded `GetUnitSpeed("player")` against WoW: Forever secret number values in `TravelEngine` and cached ground speed lookups.
+
 ## [v1.4.0] - 2026-12-07
 
 ### Added
