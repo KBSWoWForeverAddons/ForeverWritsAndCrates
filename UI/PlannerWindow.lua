@@ -15,8 +15,7 @@ local TAB_GAP = 10
 
 local frame
 local activeTab = "rep" -- "rep", "favor", "zones", "quests"
-local manualStanding = nil -- nil = Auto next standing!
-local selectedPlanKind = "fastest" -- "fastest" or "cheapest"
+local selectedPlanKind = "fastest" -- "fastest", "cheapest", or "receipts"
 local lastRepResult = nil
 
 local function ResizeTabs(f)
@@ -89,10 +88,18 @@ local function OnRowClick(row)
 		PlannerUI.Refresh()
 		return
 	end
+	if row.mode == "receiptBuyShell" and row.shell and row.shell.crate then
+		if FWC.Scanner and FWC.Scanner.ShowItemInAuctionHouse then
+			FWC.Scanner.ShowItemInAuctionHouse(row.shell.crate.id, row.shell.n)
+		end
+		return
+	end
 	local entry
 	if row.mode == "repStop" and row.stop then
 		if row.stop.kind == "quest" then return end
 		entry = row.stop.writ
+	elseif (row.mode == "receiptBagFavor" or row.mode == "receiptBuyFavor") and row.pick then
+		entry = row.pick.crate
 	elseif row.mode == "favorPick" and row.pick and row.pick.offer then
 		entry = row.pick.offer.entry
 	elseif row.mode == "zoneWrit" and row.eval then
@@ -144,6 +151,48 @@ local function OnRowEnter(btn)
 	elseif row.mode == "zoneHeader" and row.group then
 		tip:AddLine(row.group.name, 1, 0.82, 0)
 		tip:AddLine(string.format("%d writs, %s total rep", row.group.count, FWC.FormatNumber(row.group.rep)), 0.9, 0.9, 0.9)
+	elseif (row.mode == "receiptBagFavor" or row.mode == "receiptBuyFavor") and row.pick then
+		local crate = row.pick.crate
+		local eval = FWC.Valuation.EvaluateCrate(FWC.Prices(), crate)
+		tip:AddLine(FWC.ItemName(crate.id), FWC.QualityColor(eval.quality))
+		if row.mode == "receiptBagFavor" then
+			tip:AddLine("Use unfilled crate from your bags to earn Merchant's Favor.", 0.25, 1, 0.5, true)
+		else
+			tip:AddLine("Buy crate + fill materials to earn Merchant's Favor.", 1, 0.82, 0, true)
+		end
+		tip:AddLine(" ")
+		if FWC.AuctionPanel then FWC.AuctionPanel.AddCrateTooltipLines(tip, eval) end
+		tip:AddLine(" ")
+		tip:AddLine("Click (at AH): open crate & materials in AH Browse list.", 0.6, 0.8, 1, true)
+	elseif row.mode == "receiptBagShell" and row.shell then
+		local crate = row.shell.crate
+		tip:AddLine(FWC.ItemName(crate.id), FWC.QualityColor(FWC.ItemQuality(crate.id, crate.quality)))
+		tip:AddLine(string.format("Keep %d empty crate(s) in your bags and stamp Forged Delivery Receipts on them.", row.shell.n), 0.25, 1, 0.5, true)
+		tip:AddLine(string.format("Cost: 0g (already in bags) -> +%s rep", FWC.FormatNumber(row.shell.n * FWC.RECEIPT_REP)), 0.9, 0.9, 0.9)
+	elseif row.mode == "receiptBuyShell" and row.shell then
+		local crate = row.shell.crate
+		tip:AddLine(FWC.ItemName(crate.id), FWC.QualityColor(FWC.ItemQuality(crate.id, crate.quality)))
+		tip:AddLine("Cheapest empty crate on AH to pair with a Forged Delivery Receipt.", 1, 0.82, 0, true)
+		tip:AddLine(string.format("Need %d x (%s total) -> +%s rep",
+			row.shell.n, FWC.FormatMoney(row.shell.cost), FWC.FormatNumber(row.shell.n * FWC.RECEIPT_REP)), 0.9, 0.9, 0.9)
+		tip:AddLine(" ")
+		tip:AddLine("Click (at AH): search this empty crate in AH Browse list.", 0.6, 0.8, 1, true)
+	elseif row.mode == "receiptVendor" and row.plan then
+		local rp = row.plan
+		tip:AddLine("Forged Delivery Receipt", 1, 0.82, 0)
+		tip:AddLine("Purchased from the Uncertified Scribe / Supply Quartermaster (Friendly+).", 0.9, 0.9, 0.9, true)
+		tip:AddLine(" ")
+		tip:AddLine(string.format("Receipts needed: %d (%d owned, %d to buy)",
+			rp.receiptsNeeded or 0, rp.ownedReceipts or 0, rp.receiptsToBuy or 0), 1, 1, 1)
+		tip:AddLine(string.format("Favor needed: %s (%s owned + %s from crates)",
+			FWC.FormatNumber(rp.totalFavorNeeded or 0),
+			FWC.FormatNumber(rp.ownedFavor or 0),
+			FWC.FormatNumber(rp.favorEarned or 0)), 0.85, 0.95, 1)
+		tip:AddLine(string.format("Turn in stamped crates in town for +%s rep.",
+			FWC.FormatNumber(rp.receiptOnlyRep or rp.rep or 0)), 0.25, 1, 0.5)
+	elseif row.mode == "receiptHeader" then
+		tip:AddLine(row.title or "Step", 1, 0.82, 0)
+		if row.sub then tip:AddLine(row.sub, 0.9, 0.9, 0.9, true) end
 	elseif row.mode == "questPick" and row.qStop then
 		local q = row.qStop
 		tip:AddLine(q.title or "Completed Quest", 1, 0.82, 0)
@@ -300,6 +349,74 @@ local function InitRow(btn, row)
 		end
 		btn.RightTop:SetText(checked and "|cff40ff40Included|r" or "|cff888888Skipped|r")
 		btn.RightSub:SetText(q.isDungeon and "Dungeon" or (q.isRaid and "Raid" or "Open World"))
+
+	elseif row.mode == "receiptHeader" then
+		btn.Back:Show()
+		btn.Icon:SetTexture(row.icon or FWC.WRIT_ICON)
+		btn.Name:SetText(row.title or "Step")
+		btn.Name:SetTextColor(1, 0.82, 0)
+		btn.Sub:SetText(row.sub or "")
+		btn.RightTop:SetText("")
+		btn.RightSub:SetText("")
+
+	elseif row.mode == "receiptBagFavor" then
+		local p = row.pick
+		local info = FWC.ItemInfo(p.crate.id)
+		btn.Icon:SetTexture(info.icon or FWC.CRATE_ICON)
+		btn.Name:SetText(string.format("|cff40ff40[Bag -> Favor]|r %d x %s", p.n, FWC.ItemName(p.crate.id)))
+		btn.Name:SetTextColor(1, 1, 1)
+		btn.Sub:SetText(string.format("Buy %d x %s", p.bundle.count * p.n, FWC.ItemName(p.item)))
+		btn.RightTop:SetText(FWC.FormatMoney(p.cost))
+		btn.RightSub:SetText("+" .. FWC.FormatNumber(p.favor) .. " fav")
+
+	elseif row.mode == "receiptBuyFavor" then
+		local p = row.pick
+		local info = FWC.ItemInfo(p.crate.id)
+		btn.Icon:SetTexture(info.icon or FWC.CRATE_ICON)
+		btn.Name:SetText(string.format("|cffffd100[Buy -> Favor]|r %d x %s", p.n, FWC.ItemName(p.crate.id)))
+		btn.Name:SetTextColor(1, 1, 1)
+		btn.Sub:SetText(string.format("Buy crate + %d x %s", p.bundle.count * p.n, FWC.ItemName(p.item)))
+		btn.RightTop:SetText(FWC.FormatMoney(p.cost))
+		btn.RightSub:SetText("+" .. FWC.FormatNumber(p.favor) .. " fav")
+
+	elseif row.mode == "receiptBagShell" then
+		local s = row.shell
+		local info = FWC.ItemInfo(s.crate.id)
+		btn.Icon:SetTexture(info.icon or FWC.CRATE_ICON)
+		btn.Name:SetText(string.format("|cff40ff40[Use Bag Crate]|r %d x %s", s.n, FWC.ItemName(s.crate.id)))
+		btn.Name:SetTextColor(1, 1, 1)
+		btn.Sub:SetText("Keep empty for Forged Delivery Receipt")
+		btn.RightTop:SetText("|cff40ff400g|r")
+		btn.RightSub:SetText("+" .. FWC.FormatNumber(s.n * FWC.RECEIPT_REP) .. " rep")
+
+	elseif row.mode == "receiptBuyShell" then
+		local s = row.shell
+		local info = FWC.ItemInfo(s.crate.id)
+		btn.Icon:SetTexture(info.icon or FWC.CRATE_ICON)
+		btn.Name:SetText(string.format("|cffffd100[Buy Empty]|r %d x %s", s.n, FWC.ItemName(s.crate.id)))
+		btn.Name:SetTextColor(1, 1, 1)
+		btn.Sub:SetText("Cheapest empty crate for Receipt (click at AH)")
+		btn.RightTop:SetText(FWC.FormatMoney(s.cost))
+		btn.RightSub:SetText("+" .. FWC.FormatNumber(s.n * FWC.RECEIPT_REP) .. " rep")
+
+	elseif row.mode == "receiptVendor" then
+		local rp = row.plan
+		btn.Back:Show()
+		btn.Icon:SetTexture(FWC.RECEIPT_ICON)
+		if (rp.receiptsToBuy or 0) > 0 then
+			btn.Name:SetText(string.format("Buy %d x Forged Delivery Receipt", rp.receiptsToBuy))
+		else
+			btn.Name:SetText(string.format("Use %d x Owned Forged Delivery Receipt", rp.receiptsNeeded or 0))
+		end
+		btn.Name:SetTextColor(1, 0.92, 0.4)
+		local shellsUsed = (rp.bagShellCount or 0) + (rp.buyShellCount or 0)
+		btn.Sub:SetText(string.format("Costs %s Fav (have %s + %s earned) -> Stamp %d crate(s)",
+			FWC.FormatNumber(rp.totalFavorNeeded or 0),
+			FWC.FormatNumber(rp.ownedFavor or 0),
+			FWC.FormatNumber(rp.favorEarned or 0),
+			shellsUsed))
+		btn.RightTop:SetText(FWC.FormatNumber(rp.totalFavorNeeded or 0) .. " Fav")
+		btn.RightSub:SetText("+" .. FWC.FormatNumber(rp.receiptOnlyRep or rp.rep or 0) .. " rep")
 	end
 end
 
@@ -308,7 +425,7 @@ end
 --------------------------------------------------------------------------------
 local function CreateCard(parent, width, titleText, onClick)
 	local card = CreateFrame("Button", nil, parent, "BackdropTemplate")
-	card:SetSize(width, 62)
+	card:SetSize(width, 68)
 	card:SetBackdrop({
 		bgFile = "Interface\\BUTTONS\\WHITE8X8",
 		edgeFile = "Interface\\BUTTONS\\WHITE8X8",
@@ -317,13 +434,20 @@ local function CreateCard(parent, width, titleText, onClick)
 	card:SetBackdropColor(0.10, 0.10, 0.12, 0.9)
 	card:SetBackdropBorderColor(0.35, 0.35, 0.4, 1)
 
-	card.Title = card:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	card.Title:SetPoint("TOPLEFT", 8, -6)
+	card.Badge = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	card.Badge:SetPoint("TOPRIGHT", -6, -6)
+	card.Badge:SetJustifyH("RIGHT")
+
+	card.Title = card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	card.Title:SetPoint("TOPLEFT", 6, -6)
+	card.Title:SetPoint("RIGHT", card.Badge, "LEFT", -4, 0)
+	card.Title:SetJustifyH("LEFT")
+	card.Title:SetWordWrap(false)
 	card.Title:SetText(titleText)
 
 	card.Stats = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	card.Stats:SetPoint("TOPLEFT", card.Title, "BOTTOMLEFT", 0, -4)
-	card.Stats:SetPoint("RIGHT", card, "RIGHT", -8, 0)
+	card.Stats:SetPoint("TOPLEFT", 6, -22)
+	card.Stats:SetPoint("RIGHT", card, "RIGHT", -6, 0)
 	card.Stats:SetJustifyH("LEFT")
 	card.Stats:SetWordWrap(true)
 
@@ -383,7 +507,7 @@ local function EnsureFrame()
 	local repGroup = CreateFrame("Frame", nil, inset)
 	repGroup:SetPoint("TOPLEFT", inset, "TOPLEFT", 8, -8)
 	repGroup:SetPoint("TOPRIGHT", inset, "TOPRIGHT", -8, -8)
-	repGroup:SetHeight(172)
+	repGroup:SetHeight(178)
 	f.RepGroup = repGroup
 
 	local goalLabel = repGroup:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
@@ -392,8 +516,7 @@ local function EnsureFrame()
 
 	f.GoalRadios = {}
 	local autoRadio = CreateRadio(repGroup, "Auto (Next)", function()
-		manualStanding = nil
-		PlannerUI.Refresh()
+		FWC.Rep.SetGoalStanding(nil)
 	end)
 	autoRadio:SetPoint("LEFT", goalLabel, "RIGHT", 6, 0)
 	autoRadio.standing = nil
@@ -402,8 +525,7 @@ local function EnsureFrame()
 	local prevR = autoRadio
 	for _, st in ipairs(FWC.TARGET_STANDINGS) do
 		local r = CreateRadio(repGroup, FWC.Rep.StandingLabel(st), function()
-			manualStanding = st
-			PlannerUI.Refresh()
+			FWC.Rep.SetGoalStanding(st)
 		end)
 		r:SetPoint("LEFT", prevR.text, "RIGHT", 10, 0)
 		r.standing = st
@@ -417,21 +539,28 @@ local function EnsureFrame()
 	gapLine:SetJustifyH("LEFT")
 	f.RepGap = gapLine
 
-	-- Two plan cards: Fastest Route vs Cheapest Plan
-	local cardW = (WIN_W - 44) / 2
-	f.FastCard = CreateCard(repGroup, cardW, "Fastest Route", function()
+	-- Three plan cards: Fastest Writs vs Cheapest Writs vs Forged Receipts
+	local cardW = math.floor((WIN_W - 50) / 3)
+	f.FastCard = CreateCard(repGroup, cardW, "Fastest Writs", function()
 		selectedPlanKind = "fastest"
 		if FWC.db then FWC.db.planner.planKind = "fastest" end
 		PlannerUI.Refresh()
 	end)
 	f.FastCard:SetPoint("TOPLEFT", gapLine, "BOTTOMLEFT", 0, -8)
 
-	f.CheapCard = CreateCard(repGroup, cardW, "Cheapest Plan", function()
+	f.CheapCard = CreateCard(repGroup, cardW, "Cheapest Writs", function()
 		selectedPlanKind = "cheapest"
 		if FWC.db then FWC.db.planner.planKind = "cheapest" end
 		PlannerUI.Refresh()
 	end)
-	f.CheapCard:SetPoint("LEFT", f.FastCard, "RIGHT", 8, 0)
+	f.CheapCard:SetPoint("LEFT", f.FastCard, "RIGHT", 6, 0)
+
+	f.ReceiptCard = CreateCard(repGroup, cardW, "Forged Receipts", function()
+		selectedPlanKind = "receipts"
+		if FWC.db then FWC.db.planner.planKind = "receipts" end
+		PlannerUI.Refresh()
+	end)
+	f.ReceiptCard:SetPoint("LEFT", f.CheapCard, "RIGHT", 6, 0)
 
 	-- Action buttons under cards
 	local startBtn = CreateFrame("Button", nil, repGroup, "UIPanelButtonTemplate")
@@ -440,6 +569,17 @@ local function EnsureFrame()
 	startBtn:SetText("Start Route Guide")
 	startBtn:SetScript("OnClick", function()
 		if not lastRepResult then return end
+		if selectedPlanKind == "receipts" then
+			local rp = lastRepResult.receipts
+			if rp and rp.unlockWrits and #(rp.unlockWrits.route or {}) > 0 then
+				FWC.RouteGuide.StartPlan(rp.unlockWrits, "Unlock Friendly Writs")
+				FWC.Print("Route started to unlock Friendly: %d writ(s), +%d rep, ~%s travel.",
+					#rp.unlockWrits.route, rp.unlockWrits.rep, FWC.FormatTime(rp.unlockWrits.secs))
+			else
+				FWC.Print("Forged Delivery Receipts are turned in right in town — no travel route needed!")
+			end
+			return
+		end
 		local plan = (selectedPlanKind == "cheapest") and lastRepResult.cheapest or lastRepResult.fastest
 		if not plan or #plan.route == 0 then
 			FWC.Print("No writs in this plan yet. Scan at the Auction House first.")
@@ -636,7 +776,7 @@ function PlannerUI.Refresh()
 	frame.FavorGroup:SetShown(activeTab == "favor")
 	frame.QuestGroup:SetShown(activeTab == "quests")
 
-	local topOffset = (activeTab == "rep" and -186) or (activeTab == "favor" and -88) or (activeTab == "quests" and -46) or -8
+	local topOffset = (activeTab == "rep" and -192) or (activeTab == "favor" and -88) or (activeTab == "quests" and -46) or -8
 	if frame.ScrollBox then
 		frame.ScrollBox:ClearAllPoints()
 		frame.ScrollBox:SetPoint("TOPLEFT", frame.Inset or frame, "TOPLEFT", 4, topOffset)
@@ -646,13 +786,8 @@ function PlannerUI.Refresh()
 	local rows = {}
 
 	if activeTab == "rep" then
-		-- If manual standing was already reached, revert to Auto!
-		local status = FWC.Rep.GetStatus()
-		if manualStanding and status.reaction >= manualStanding then
-			manualStanding = nil
-		end
-
-		local res = FWC.RoutePlanner.PlanForStanding(manualStanding)
+		local res = FWC.RoutePlanner.PlanForStanding()
+		local status = res.status
 		lastRepResult = res
 
 		local curLabel = FWC.Rep.StandingLabel(status.reaction)
@@ -660,8 +795,22 @@ function PlannerUI.Refresh()
 		frame.HeaderInfo:SetText(string.format("%s — Current: |cff40ff40%s|r (%s / %s)\nAll faction flights & boats assumed available.",
 			status.name, curLabel, FWC.FormatNumber(status.standing - status.bottom), FWC.FormatNumber(status.top - status.bottom)))
 
+		local savedSel = FWC.charDB and FWC.charDB.repGoalStanding or nil
 		for _, r in ipairs(frame.GoalRadios) do
-			r:SetChecked(r.standing == manualStanding)
+			if r.standing and r.standing <= (status.reaction or 4) then
+				r:SetChecked(false)
+				r:Disable()
+				r.text:SetTextColor(0.45, 0.45, 0.45)
+			else
+				r:Enable()
+				local checked = (r.standing == savedSel)
+				r:SetChecked(checked)
+				if checked then
+					r.text:SetTextColor(1, 0.82, 0)
+				else
+					r.text:SetTextColor(0.9, 0.9, 0.9)
+				end
+			end
 		end
 		if frame.IncludeQuestsCheck then
 			frame.IncludeQuestsCheck:SetChecked(FWC.RoutePlanner.IncludeQuestsEnabled())
@@ -675,7 +824,22 @@ function PlannerUI.Refresh()
 				goalLabel, autoTag, FWC.FormatNumber(res.needRep)))
 		end
 
-		local function StyleCard(card, plan, selected)
+		local function BadgeText(kind)
+			local isCheap = (res.bestCheapest and (
+				(kind == "receipts" and res.bestCheapest.method == "receipts")
+				or (kind == "cheapest" and res.bestCheapest.method == "writs")
+			))
+			local isFast = (res.bestFastest and (
+				(kind == "receipts" and res.bestFastest.method == "receipts")
+				or (kind == "fastest" and res.bestFastest.method == "writs")
+			))
+			if isCheap and isFast then return "|cff40ff40[Best]|r" end
+			if isCheap then return "|cff40ff40[Cheapest]|r" end
+			if isFast then return "|cff66ddff[Fastest]|r" end
+			return ""
+		end
+
+		local function StyleCard(card, selected, badge, statsText)
 			if selected then
 				card:SetBackdropColor(0.12, 0.24, 0.20, 0.95)
 				card:SetBackdropBorderColor(0.25, 0.9, 0.6, 1)
@@ -683,21 +847,80 @@ function PlannerUI.Refresh()
 				card:SetBackdropColor(0.10, 0.10, 0.12, 0.9)
 				card:SetBackdropBorderColor(0.35, 0.35, 0.4, 1)
 			end
-			if #plan.route == 0 then
-				card.Stats:SetText("|cffaaaaaaNo writs available.\nScan at Auction House.|r")
-			else
-				local qStr = (plan.questCount and plan.questCount > 0) and string.format(" + %dq", plan.questCount) or ""
-				card.Stats:SetText(string.format("%d writs%s · +%s rep\n~%s travel · %s",
-					plan.writCount or #plan.route, qStr, FWC.FormatNumber(plan.rep), FWC.FormatTime(plan.secs), FWC.FormatMoney(plan.cost)))
-			end
+			if card.Badge then card.Badge:SetText(badge or "") end
+			card.Stats:SetText(statsText)
 		end
 
-		StyleCard(frame.FastCard, res.fastest, selectedPlanKind == "fastest")
-		StyleCard(frame.CheapCard, res.cheapest, selectedPlanKind == "cheapest")
+		local function WritStats(plan)
+			if not plan or #plan.route == 0 then
+				return "|cffaaaaaaNo writs available.\nScan at AH.|r"
+			end
+			local qStr = (plan.questCount and plan.questCount > 0) and string.format("+%dq", plan.questCount) or ""
+			local incStr = (not plan.complete and res.needRep > 0) and " |cffffaa44(Part)|r" or ""
+			return string.format("%dw%s · +%s rep%s\n~%s · %s",
+				plan.writCount or #plan.route, qStr, FWC.FormatNumber(plan.rep), incStr,
+				FWC.FormatTime(plan.secs), FWC.FormatMoney(plan.cost))
+		end
 
-		local chosen = (selectedPlanKind == "cheapest") and res.cheapest or res.fastest
-		for idx, stop in ipairs(chosen.route) do
-			rows[#rows + 1] = { mode = "repStop", index = idx, stop = stop }
+		local function ReceiptStats(rp)
+			if not rp or res.needRep <= 0 then
+				return "|cffaaaaaaGoal reached.|r"
+			end
+			if rp.locked then
+				return "|cffaaaaaaRequires Friendly\nUse Writs first|r"
+			end
+			if (rp.rep or 0) <= 0 then
+				return "|cffaaaaaaScan at AH to price\ncrates & materials|r"
+			end
+			local uStr = (rp.unlockWrits and (rp.unlockWrits.writCount or 0) > 0)
+				and string.format("+%dw", rp.unlockWrits.writCount) or ""
+			local incStr = (not rp.complete) and " |cffffaa44(Part)|r" or ""
+			return string.format("%d rec%s · +%s%s\n~%s · %s",
+				rp.receiptsNeeded or 0, uStr, FWC.FormatNumber(rp.rep), incStr,
+				FWC.FormatTime(rp.secs), FWC.FormatMoney(rp.cost))
+		end
+
+		StyleCard(frame.FastCard, selectedPlanKind == "fastest", BadgeText("fastest"), WritStats(res.fastest))
+		StyleCard(frame.CheapCard, selectedPlanKind == "cheapest", BadgeText("cheapest"), WritStats(res.cheapest))
+		StyleCard(frame.ReceiptCard, selectedPlanKind == "receipts", BadgeText("receipts"), ReceiptStats(res.receipts))
+
+		if selectedPlanKind == "receipts" then
+			local rp = res.receipts
+			if rp and not rp.locked then
+				if rp.unlockWrits and #(rp.unlockWrits.route or {}) > 0 then
+					rows[#rows + 1] = {
+						mode = "receiptHeader",
+						icon = FWC.WRIT_ICON,
+						title = string.format("Step 1: %d Writ(s) to reach Friendly (+%s rep)",
+							rp.unlockWrits.writCount or 0, FWC.FormatNumber(rp.unlockWrits.rep or 0)),
+						sub = string.format("Required before Forged Delivery Receipts unlock · %s · ~%s",
+							FWC.FormatMoney(rp.unlockWrits.cost), FWC.FormatTime(rp.unlockWrits.secs)),
+					}
+					for idx, stop in ipairs(rp.unlockWrits.route) do
+						rows[#rows + 1] = { mode = "repStop", index = idx, stop = stop }
+					end
+				end
+				for _, pick in ipairs(rp.bagFavorPicks or {}) do
+					rows[#rows + 1] = { mode = "receiptBagFavor", pick = pick }
+				end
+				for _, pick in ipairs(rp.buyFavorPicks or {}) do
+					rows[#rows + 1] = { mode = "receiptBuyFavor", pick = pick }
+				end
+				for _, shell in ipairs(rp.bagShells or {}) do
+					rows[#rows + 1] = { mode = "receiptBagShell", shell = shell }
+				end
+				for _, shell in ipairs(rp.buyShells or {}) do
+					rows[#rows + 1] = { mode = "receiptBuyShell", shell = shell }
+				end
+				if (rp.receiptsNeeded or 0) > 0 then
+					rows[#rows + 1] = { mode = "receiptVendor", plan = rp }
+				end
+			end
+		else
+			local chosen = (selectedPlanKind == "cheapest") and res.cheapest or res.fastest
+			for idx, stop in ipairs(chosen.route) do
+				rows[#rows + 1] = { mode = "repStop", index = idx, stop = stop }
+			end
 		end
 
 	elseif activeTab == "favor" then
@@ -746,6 +969,15 @@ function PlannerUI.Show()
 	local f = EnsureFrame()
 	f:Show()
 	PlannerUI.Refresh()
+end
+
+function PlannerUI.OpenWithPlan(planKind)
+	activeTab = "rep"
+	if planKind == "fastest" or planKind == "cheapest" or planKind == "receipts" then
+		selectedPlanKind = planKind
+		if FWC.db and FWC.db.planner then FWC.db.planner.planKind = planKind end
+	end
+	PlannerUI.Show()
 end
 
 function PlannerUI.Hide()

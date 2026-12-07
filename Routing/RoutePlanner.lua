@@ -360,14 +360,14 @@ local CITY_MAILBOXES = {
 	[1446] = { x = 52.0, y = 27.9, name = "Gadgetzan Mailbox" },
 }
 
-function Planner.BuildGuideSteps(startPt, route)
+function Planner.BuildGuideSteps(startPt, route, opts)
 	local steps = {}
 	local prev = startPt or FWC.Travel.PlayerPoint()
 	local teleports = FWC.Travel.GetTeleports()
 	local usedCooldownTp = {}
 
 	-- Prepend a mailbox reminder step if the player has uncollected AH purchases!
-	if #route > 0 and FWC.HasPendingAuctionMail and FWC.HasPendingAuctionMail(route) then
+	if not (opts and opts.skipMail) and #route > 0 and FWC.HasPendingAuctionMail and FWC.HasPendingAuctionMail(route) then
 		if FWC.charDB then FWC.charDB.pendingMail = true end
 		local mb = prev and prev.map and CITY_MAILBOXES[prev.map]
 		steps[#steps + 1] = {
@@ -677,14 +677,120 @@ local function BuildFastestSet(startPt, ownedStops, cands, needRep)
 	return chosen
 end
 
+local lastStandingCache = { key = nil, result = nil }
+
+function Planner.InvalidateCache()
+	lastStandingCache.key = nil
+	lastStandingCache.result = nil
+end
+
+local function CombineUnlockAndReceipts(book, unlockPlan, needRep, repToFriendly)
+	local afterUnlockRep = math.max(0, needRep - (unlockPlan.rep or 0))
+	local rPlan = FWC.Valuation.PlanReceipts(book, afterUnlockRep)
+	rPlan.unlockWrits = unlockPlan
+	rPlan.receiptOnlyCost = rPlan.cost
+	rPlan.receiptOnlySecs = rPlan.secs
+	rPlan.receiptOnlyRep = rPlan.rep
+	rPlan.cost = (unlockPlan.cost or 0) + rPlan.cost
+	rPlan.secs = (unlockPlan.secs or 0) + rPlan.secs
+	rPlan.rep = (unlockPlan.rep or 0) + rPlan.rep
+	rPlan.complete = ((unlockPlan.rep or 0) >= repToFriendly) and rPlan.complete
+	return rPlan
+end
+
+local function PickCheapest(needRep, writPlan, recPlan)
+	if needRep <= 0 then return { method = "done" } end
+	if recPlan and recPlan.locked then
+		return { method = "writs", plan = writPlan, altPlan = recPlan, lockedReceipts = true }
+	end
+	local wOk = writPlan and writPlan.complete and (writPlan.rep or 0) > 0
+	local rOk = recPlan and recPlan.complete and (recPlan.rep or 0) > 0
+	if wOk and rOk then
+		if recPlan.cost < writPlan.cost or (recPlan.cost == writPlan.cost and recPlan.secs < writPlan.secs) then
+			return { method = "receipts", plan = recPlan, altPlan = writPlan, savings = writPlan.cost - recPlan.cost }
+		end
+		return { method = "writs", plan = writPlan, altPlan = recPlan, savings = recPlan.cost - writPlan.cost }
+	elseif wOk then
+		return { method = "writs", plan = writPlan, altPlan = recPlan, altIncomplete = true }
+	elseif rOk then
+		return { method = "receipts", plan = recPlan, altPlan = writPlan, altIncomplete = true }
+	end
+	local wRep = (writPlan and writPlan.rep) or 0
+	local rRep = (recPlan and recPlan.rep) or 0
+	if wRep <= 0 and rRep <= 0 then return { method = "none" } end
+	if wRep > 0 and rRep > 0 then
+		local rRate = recPlan.cost / rRep
+		local wRate = writPlan.cost / wRep
+		if rRate < wRate or (rRate == wRate and recPlan.secs < writPlan.secs) then
+			return { method = "receipts", plan = recPlan, altPlan = writPlan, partial = true }
+		end
+		return { method = "writs", plan = writPlan, altPlan = recPlan, partial = true }
+	elseif rRep > 0 then
+		return { method = "receipts", plan = recPlan, altPlan = writPlan, partial = true, altIncomplete = true }
+	end
+	return { method = "writs", plan = writPlan, altPlan = recPlan, partial = true, altIncomplete = true }
+end
+
+local function PickFastest(needRep, writPlan, recPlan)
+	if needRep <= 0 then return { method = "done" } end
+	if recPlan and recPlan.locked then
+		return { method = "writs", plan = writPlan, altPlan = recPlan, lockedReceipts = true }
+	end
+	local wOk = writPlan and writPlan.complete and (writPlan.rep or 0) > 0
+	local rOk = recPlan and recPlan.complete and (recPlan.rep or 0) > 0
+	if wOk and rOk then
+		if recPlan.secs < writPlan.secs or (recPlan.secs == writPlan.secs and recPlan.cost < writPlan.cost) then
+			return { method = "receipts", plan = recPlan, altPlan = writPlan, timeSaved = writPlan.secs - recPlan.secs }
+		end
+		return { method = "writs", plan = writPlan, altPlan = recPlan, timeSaved = recPlan.secs - writPlan.secs }
+	elseif wOk then
+		return { method = "writs", plan = writPlan, altPlan = recPlan, altIncomplete = true }
+	elseif rOk then
+		return { method = "receipts", plan = recPlan, altPlan = writPlan, altIncomplete = true }
+	end
+	local wRep = (writPlan and writPlan.rep) or 0
+	local rRep = (recPlan and recPlan.rep) or 0
+	if wRep <= 0 and rRep <= 0 then return { method = "none" } end
+	if wRep > 0 and rRep > 0 then
+		local rRate = recPlan.secs / rRep
+		local wRate = writPlan.secs / wRep
+		if rRate < wRate or (rRate == wRate and recPlan.cost < writPlan.cost) then
+			return { method = "receipts", plan = recPlan, altPlan = writPlan, partial = true }
+		end
+		return { method = "writs", plan = writPlan, altPlan = recPlan, partial = true }
+	elseif rRep > 0 then
+		return { method = "receipts", plan = recPlan, altPlan = writPlan, partial = true, altIncomplete = true }
+	end
+	return { method = "writs", plan = writPlan, altPlan = recPlan, partial = true, altIncomplete = true }
+end
+
 function Planner.PlanForStanding(targetStanding)
+	local startPt = FWC.Travel.PlayerPoint()
+	local cacheKey = table.concat({
+		tostring(FWC.priceVersion or 0),
+		tostring(FWC.bagVersion or 0),
+		tostring(FWC.stateVersion or 0),
+		tostring(targetStanding),
+		tostring(Planner.IncludeQuestsEnabled()),
+		tostring(startPt and startPt.map or 0),
+		tostring(math.floor((startPt and startPt.x or 0) / 5)),
+		tostring(math.floor((startPt and startPt.y or 0) / 5)),
+	}, "|")
+	if lastStandingCache.key == cacheKey and lastStandingCache.result then
+		return lastStandingCache.result
+	end
+
 	local status = FWC.Rep.GetStatus()
-	local autoStanding = FWC.Rep.AutoTargetStanding(status)
-	local target = targetStanding or autoStanding
+	local target, isAuto
+	if targetStanding == nil then
+		target, isAuto = FWC.Rep.GetGoalStanding(status)
+	else
+		target, isAuto = targetStanding, false
+	end
 	local needRep = FWC.Rep.NeededForStanding(status, target)
+	local repToFriendly = FWC.Rep.RepToReceipts(status)
 
 	local book = FWC.Prices()
-	local startPt = FWC.Travel.PlayerPoint()
 
 	-- Gather owned writs first (all unique writs not turned in today)
 	local ownedStops, ownedRep, ownedCost = {}, 0, 0
@@ -736,7 +842,7 @@ function Planner.PlanForStanding(targetStanding)
 	local remainingRep = math.max(0, needRep - ownedRep)
 	local questStops = Planner.IncludeQuestsEnabled() and Planner.CompletedQuestStops() or {}
 
-	local function Finalize(kind, extraSet)
+	local function Finalize(kind, extraSet, goalRep)
 		local combined = {}
 		for _, s in ipairs(ownedStops) do combined[#combined + 1] = s end
 		for _, s in ipairs(extraSet) do combined[#combined + 1] = s end
@@ -750,6 +856,7 @@ function Planner.PlanForStanding(targetStanding)
 		end
 		local secs = TotalTravelSecs(startPt, ordered)
 		return {
+			method = "writs",
 			kind = kind,
 			route = ordered,
 			steps = Planner.BuildGuideSteps(startPt, ordered),
@@ -758,7 +865,7 @@ function Planner.PlanForStanding(targetStanding)
 			secs = secs,
 			writCount = writCount,
 			questCount = #questStops,
-			complete = rep >= needRep,
+			complete = rep >= (goalRep or needRep),
 			start = startPt,
 		}
 	end
@@ -775,15 +882,67 @@ function Planner.PlanForStanding(targetStanding)
 		fastest = Finalize("fastest", BuildCheapestSet(cands, remainingRep))
 	end
 
-	return {
+	-- Plan Forged Delivery Receipts (handles Friendly+, locked below Friendly, and Neutral -> Honored+ unlock)
+	local receiptPlan, receiptFastPlan
+	if needRep > 0 then
+		if repToFriendly >= needRep then
+			receiptPlan = {
+				method = "receipts",
+				locked = true,
+				repToFriendly = repToFriendly,
+				complete = false,
+				rep = 0,
+				cost = 0,
+				secs = 0,
+			}
+			receiptFastPlan = receiptPlan
+		elseif repToFriendly <= 0 then
+			receiptPlan = FWC.Valuation.PlanReceipts(book, needRep)
+			receiptFastPlan = receiptPlan
+		else
+			local unlockRem = math.max(0, repToFriendly - ownedRep)
+			local unlockCheap = Finalize("cheapest", BuildCheapestSet(cands, unlockRem), repToFriendly)
+			local unlockFast = Finalize("fastest", BuildFastestSet(startPt, fastSeed, cands, unlockRem), repToFriendly)
+			if unlockCheap.secs < unlockFast.secs and unlockCheap.rep >= unlockFast.rep then
+				unlockFast = unlockCheap
+			end
+			receiptPlan = CombineUnlockAndReceipts(book, unlockCheap, needRep, repToFriendly)
+			receiptFastPlan = CombineUnlockAndReceipts(book, unlockFast, needRep, repToFriendly)
+		end
+	end
+
+	local hasWritPrices = (#cands > 0 or #ownedStops > 0)
+	local hasCratePrices = false
+	for _, c in ipairs(FWC.Crates()) do
+		local q = FWC.Valuation.Quote(book.items[c.id], 1)
+		if q and q.cost then
+			hasCratePrices = true
+			break
+		end
+	end
+
+	local bestCheapest = PickCheapest(needRep, cheapest, receiptPlan)
+	local bestFastest = PickFastest(needRep, fastest, receiptFastPlan)
+
+	local result = {
 		status = status,
 		targetStanding = target,
-		isAutoTarget = (targetStanding == nil),
+		isAutoTarget = isAuto,
 		needRep = needRep,
+		repToFriendly = repToFriendly,
 		fastest = fastest,
 		cheapest = cheapest,
+		receipts = receiptPlan,
+		receiptsFast = receiptFastPlan,
+		bestCheapest = bestCheapest,
+		bestFastest = bestFastest,
+		hasWritPrices = hasWritPrices,
+		hasCratePrices = hasCratePrices,
 		candidateCount = #cands,
 	}
+	lastStandingCache.key = cacheKey
+	lastStandingCache.result = result
+	return result
 end
 
 --------------------------------------------------------------------------------

@@ -82,6 +82,7 @@ end
 
 function Bridge.Invalidate()
 	cachedView = nil
+	FWC.priceVersion = (FWC.priceVersion or 0) + 1
 end
 
 -- Returns the merged price book (own scan + newer Auctionator prices).

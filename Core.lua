@@ -6,6 +6,10 @@ ForeverWritsAndCrates = FWC
 local format = string.format
 local floor = math.floor
 
+FWC.bagVersion = 0
+FWC.priceVersion = 0
+FWC.stateVersion = 0
+
 FWC.name = ADDON_NAME
 FWC.title = "Forever Writs and Crates"
 FWC.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or "1.0.0"
@@ -142,7 +146,9 @@ function FWC.InitDB()
 	db.turnedIn = type(db.turnedIn) == "table" and db.turnedIn or {}
 	db.planner = type(db.planner) == "table" and db.planner or {}
 	if db.planner.favorWanted == nil then db.planner.favorWanted = 100 end
-	if db.planner.planKind ~= "fastest" and db.planner.planKind ~= "cheapest" then db.planner.planKind = "fastest" end
+	if db.planner.planKind ~= "fastest" and db.planner.planKind ~= "cheapest" and db.planner.planKind ~= "receipts" then
+		db.planner.planKind = "fastest"
+	end
 	db.minimap = type(db.minimap) == "table" and db.minimap or {}
 	if db.minimap.shown == nil then db.minimap.shown = true end
 	if db.minimap.angle == nil then db.minimap.angle = 210 end
@@ -156,6 +162,9 @@ function FWC.InitDB()
 	cdb.purchasedInMail = type(cdb.purchasedInMail) == "table" and cdb.purchasedInMail or {}
 	if cdb.pendingMail == nil then cdb.pendingMail = false end
 	if cdb.guideShown == nil then cdb.guideShown = false end
+	if cdb.repGoalStanding ~= 5 and cdb.repGoalStanding ~= 6 and cdb.repGoalStanding ~= 7 and cdb.repGoalStanding ~= 8 then
+		cdb.repGoalStanding = nil
+	end
 	FWC.charDB = cdb
 	FWC.loaded = true
 end
@@ -183,6 +192,7 @@ function FWC.ResetPriceBook()
 	if not FWC.db then return end
 	local key = FWC.RealmKey()
 	FWC.db.realms[key] = nil
+	FWC.priceVersion = (FWC.priceVersion or 0) + 1
 	if FWC.AuctionatorBridge then FWC.AuctionatorBridge.Invalidate() end
 	FWC.Print("Cleared scanned prices for %s.", key)
 	FWC.RefreshUI()
@@ -402,8 +412,23 @@ local function OnItemLoaded(itemID, success)
 end
 FWC.On("ITEM_DATA_LOAD_RESULT", OnItemLoaded)
 FWC.On("GET_ITEM_INFO_RECEIVED", OnItemLoaded)
-FWC.On("BAG_UPDATE_DELAYED", function() bagCounts = nil; FWC.RefreshUI() end)
-FWC.On("BAG_UPDATE", function() bagCounts = nil end)
+FWC.On("BAG_UPDATE_DELAYED", function()
+	bagCounts = nil
+	FWC.bagVersion = (FWC.bagVersion or 0) + 1
+	FWC.RefreshUI()
+end)
+FWC.On("BAG_UPDATE", function()
+	bagCounts = nil
+	FWC.bagVersion = (FWC.bagVersion or 0) + 1
+end)
+FWC.On("UPDATE_FACTION", function()
+	FWC.stateVersion = (FWC.stateVersion or 0) + 1
+	FWC.RefreshUI()
+end)
+FWC.On("CURRENCY_DISPLAY_UPDATE", function()
+	FWC.stateVersion = (FWC.stateVersion or 0) + 1
+	FWC.RefreshUI()
+end)
 
 --------------------------------------------------------------------------------
 -- Currency (Merchant's Favor)
@@ -514,6 +539,28 @@ end
 
 function FWC.Rep.RepToReceipts(status)
 	return FWC.Rep.NeededForStanding(status, FWC.RECEIPT_MIN_STANDING)
+end
+
+-- Returns (goalStanding, isAuto). Clears any saved manual goal already reached.
+function FWC.Rep.GetGoalStanding(status)
+	status = status or FWC.Rep.GetStatus()
+	local sel = FWC.charDB and FWC.charDB.repGoalStanding
+	if type(sel) == "number" and sel >= 5 and sel <= 8 and sel > (status.reaction or 4) then
+		return sel, false
+	end
+	if FWC.charDB and FWC.charDB.repGoalStanding ~= nil then
+		FWC.charDB.repGoalStanding = nil
+	end
+	return FWC.Rep.AutoTargetStanding(status), true
+end
+
+function FWC.Rep.SetGoalStanding(standing)
+	if not FWC.charDB then return end
+	if standing == nil or (type(standing) == "number" and standing >= 5 and standing <= 8) then
+		FWC.charDB.repGoalStanding = standing
+		FWC.stateVersion = (FWC.stateVersion or 0) + 1
+		FWC.RefreshUI()
+	end
 end
 
 --------------------------------------------------------------------------------

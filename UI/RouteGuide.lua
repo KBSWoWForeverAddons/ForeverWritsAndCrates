@@ -267,6 +267,13 @@ local function EnsureFrames()
 			if not row.stepIndex then return end
 			local m = Manual()
 			m[row.stepIndex] = not m[row.stepIndex] or nil
+			local st = Steps()[row.stepIndex]
+			if m[row.stepIndex] and st and st.kind == "mail" and FWC.charDB then
+				FWC.charDB.pendingMail = false
+				if type(FWC.charDB.purchasedInMail) == "table" then
+					wipe(FWC.charDB.purchasedInMail)
+				end
+			end
 			Guide.Refresh()
 		end)
 		rows[r] = row
@@ -666,7 +673,7 @@ function Guide.ReoptimizeFromHere()
 		return
 	end
 	local ordered = FWC.RoutePlanner.OptimizeStops(startPt, remainingStops)
-	FWC.charDB.route = FWC.RoutePlanner.BuildGuideSteps(startPt, ordered)
+	FWC.charDB.route = FWC.RoutePlanner.BuildGuideSteps(startPt, ordered, { skipMail = true })
 	FWC.charDB.manualSteps = {}
 	lastStepIdx = nil
 	Guide.Refresh()

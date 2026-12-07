@@ -58,7 +58,20 @@ function Assist.SetContext(entry)
 	end
 end
 
+function Assist.SetSingleItem(itemID, wantedQty)
+	Assist.Clear()
+	if type(itemID) ~= "number" then return end
+	activeEntry = { id = itemID, singleItem = true, singleQty = wantedQty }
+	shownIDs[itemID] = true
+	highlighted[itemID] = true
+	RedrawBrowseList()
+end
+
 function Assist.HighlightEntry(entry)
+	if type(entry) == "table" and entry.singleItem then
+		Assist.SetSingleItem(entry.id, entry.singleQty)
+		return
+	end
 	Assist.SetContext(entry)
 	if FWC.EntryKind(entry) == "writ" then
 		local row = FWC.Valuation.EvaluateWrit(FWC.Prices(), entry)
@@ -114,6 +127,9 @@ local function WantedQuantity(itemID)
 	-- Only auto-fill quantities when the user explicitly clicked a crate or writ in our UI.
 	-- Never hijack normal Auction House searches for trade goods or crafting materials.
 	if not Assist.IsAutoFillEnabled() or not activeEntry then return nil end
+	if activeEntry.singleItem then
+		return (activeEntry.id == itemID) and activeEntry.singleQty or nil
+	end
 	return NeededCountIn(activeEntry, itemID)
 end
 

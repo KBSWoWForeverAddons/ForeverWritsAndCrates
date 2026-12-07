@@ -105,7 +105,7 @@ FWC.Data.Ships = {
 	{ kind = "zeppelin", side = "H", fromMap = 1458, fx = 84.6, fy = 16.3, toMap = 1456, tx = 41.3, ty = 55.9, time = 220, label = "Zeppelin: Undercity -> Thunder Bluff" },
 }
 
--- Major bidirectional zone road crossings: { mapA, ax, ay, mapB, bx, by }
+-- Major bidirectional zone road crossings: { mapA, ax, ay, mapB, bx, by [, extraSecs [, hostileSide]] }
 FWC.Data.RoadCrossings = {
 	-- Kalimdor
 	{ 1454, 45.0, 91.0, 1411, 45.5, 11.0 }, -- Orgrimmar <-> Durotar
@@ -114,7 +114,7 @@ FWC.Data.RoadCrossings = {
 	{ 1412, 39.8, 29.2, 1456, 40.6, 12.1 }, -- Mulgore <-> Thunder Bluff (Lift)
 	{ 1413, 48.5, 5.5,  1440, 68.0, 86.0 }, -- Barrens <-> Ashenvale (Mor'shan Rampart)
 	{ 1413, 35.5, 27.5, 1442, 80.5, 86.0 }, -- Barrens <-> Stonetalon
-	{ 1413, 44.5, 91.5, 1441, 31.8, 23.8 }, -- Barrens <-> Thousand Needles (Great Lift)
+	{ 1413, 44.5, 91.5, 1441, 31.8, 23.8, 45, "A" }, -- Barrens <-> Thousand Needles (Great Lift: elevator + Horde guards)
 	{ 1413, 49.5, 76.0, 1445, 29.5, 47.5 }, -- Barrens <-> Dustwallow Marsh
 	{ 1440, 28.0, 14.0, 1439, 43.5, 95.0 }, -- Ashenvale <-> Darkshore
 	{ 1440, 55.5, 28.0, 1448, 54.5, 94.0 }, -- Ashenvale <-> Felwood
@@ -201,14 +201,6 @@ FWC.Data.Approaches = {
 		xMin = 75, xMax = 84, yMin = 70, yMax = 78,
 		waypoints = {
 			{ x = 77.0, y = 62.5, text = "Swim southeast from the shore out to Hydraxis's island" },
-		},
-	},
-	-- Alterac Mountains: Bath'rah the Windwatcher (mountain trail north)
-	{
-		map = 1416,
-		xMin = 76, xMax = 85, yMin = 62, yMax = 72,
-		waypoints = {
-			{ x = 76.2, y = 77.5, text = "Take the mountain trail north up to Bath'rah's camp" },
 		},
 	},
 	-- Felwood -> Moonglade / Winterspring: Timbermaw Hold tunnel entrance

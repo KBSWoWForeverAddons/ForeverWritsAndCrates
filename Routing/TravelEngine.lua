@@ -16,7 +16,7 @@ local graphNodes = nil
 local graphByZone = nil
 local builtSide = nil
 local builtRideSpeed = nil
-local seenMountSpeed = 0
+local lastMountedSpeed = nil
 local distCache = {}
 
 local function IsSpellKnownFast(spellID)
@@ -68,12 +68,14 @@ local function GetTalentRankByName(pattern)
 end
 
 local function SampleMountedSpeed()
-	if IsMounted and GetUnitSpeed then
-		local okM, mounted = pcall(IsMounted)
-		if okM and mounted then
-			local okS, cur, run = pcall(GetUnitSpeed, "player")
-			local spd = (okS and math.max(tonumber(cur) or 0, tonumber(run) or 0)) or 0
-			if spd > seenMountSpeed then seenMountSpeed = spd end
+	if FWC.SafeCall(UnitOnTaxi, "player") then return end
+	if FWC.SafeCall(IsFlying) then return end
+	if FWC.SafeCall(IsSwimming) then return end
+	if not FWC.SafeCall(IsMounted) then return end
+	if GetUnitSpeed then
+		local okS, _, run = pcall(GetUnitSpeed, "player")
+		if okS and type(run) == "number" and run >= 9.0 and run <= 18.0 then
+			lastMountedSpeed = run
 		end
 	end
 end
@@ -83,9 +85,15 @@ function Travel.PlayerGroundSpeed()
 	SampleMountedSpeed()
 	local ridingRank = GetRidingSkillRank()
 
+	if lastMountedSpeed and lastMountedSpeed >= 13.5 then
+		return BASE_RUN_SPEED * 2.0, "100% mount"
+	end
+	if lastMountedSpeed and lastMountedSpeed >= 10.5 then
+		return BASE_RUN_SPEED * 1.6, "60% mount"
+	end
+
 	-- 1. 100% Epic Mount (+100% = 14.0 yd/s)
-	if seenMountSpeed >= 13.5
-		or ridingRank >= 150
+	if ridingRank >= 150
 		or IsSpellKnownFast(33391) -- Journeyman Riding (100%)
 		or IsSpellKnownFast(34090) -- Expert Riding
 		or IsSpellKnownFast(34091) -- Artisan Riding
@@ -97,8 +105,7 @@ function Travel.PlayerGroundSpeed()
 	end
 
 	-- 2. 60% Normal Mount (+60% = 11.2 yd/s)
-	if seenMountSpeed >= 10.5
-		or ridingRank >= 75
+	if ridingRank >= 75
 		or IsSpellKnownFast(33388) -- Apprentice Riding (60%)
 		or IsSpellKnownFast(13819) -- Paladin: Summon Warhorse
 		or IsSpellKnownFast(5784)  -- Warlock: Summon Felsteed
@@ -251,11 +258,17 @@ local function CheckSpeedChange()
 	local spd = Travel.PlayerGroundSpeed()
 	if builtRideSpeed and builtRideSpeed ~= spd then
 		Travel.Reset()
+		if FWC.RoutePlanner and FWC.RoutePlanner.InvalidateCache then
+			FWC.RoutePlanner.InvalidateCache()
+		end
 		FWC.RefreshUI()
 	end
 end
 
-FWC.On("PLAYER_MOUNT_DISPLAY_CHANGED", CheckSpeedChange)
+FWC.On("PLAYER_MOUNT_DISPLAY_CHANGED", function()
+	CheckSpeedChange()
+	FWC.After(0.15, CheckSpeedChange)
+end)
 FWC.On("SPELLS_CHANGED", CheckSpeedChange)
 FWC.On("SKILL_LINES_CHANGED", CheckSpeedChange)
 FWC.On("LEARNED_SPELL_IN_TAB", CheckSpeedChange)
@@ -388,8 +401,10 @@ local function BuildGraph()
 			})
 			local penA = hostile[rc[4]] and HOSTILE_PENALTY or 0
 			local penB = hostile[rc[1]] and HOSTILE_PENALTY or 0
-			AddEdge(na, nb, CROSSING_COST + penA, "road", "Cross into " .. FWC.MapName(rc[4]))
-			AddEdge(nb, na, CROSSING_COST + penB, "road", "Cross into " .. FWC.MapName(rc[1]))
+			local extra = rc[7] or 0
+			local guardPen = (rc[8] and ((rc[8] == "A" and side == "Alliance") or (rc[8] == "H" and side == "Horde"))) and 120 or 0
+			AddEdge(na, nb, CROSSING_COST + extra + guardPen + penA, "road", "Cross into " .. FWC.MapName(rc[4]))
+			AddEdge(nb, na, CROSSING_COST + extra + guardPen + penB, "road", "Cross into " .. FWC.MapName(rc[1]))
 		end
 	end
 

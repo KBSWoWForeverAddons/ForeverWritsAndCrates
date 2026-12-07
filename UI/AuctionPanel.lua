@@ -15,7 +15,7 @@ local TAB_GAP = 12
 local COLOR_ACCEPTED = { 1, 0.82, 0 }
 local COLOR_TURNED_IN = { 0.5, 0.5, 0.5 }
 
-local panelFrame, toggleBtn
+local panelFrame, toggleBtn, lastRepResult
 
 --------------------------------------------------------------------------------
 -- Shared Formatting Helpers (also used by Tooltips.lua)
@@ -257,14 +257,33 @@ local function ShowRowTooltip(btn)
 	elseif row.kind == "receipt" then
 		tip:AddLine(string.format("Gives %d reputation (15 %s + empty crate, Friendly+)", row.rep, FWC.FavorName()), 1, 0.82, 0, true)
 		if row.total then
-			tip:AddLine(string.format("Est. total: %s (%s / 100 rep)", FWC.FormatMoney(row.total), FWC.FormatMoney(row.perHundred)), 0.9, 0.9, 0.9)
+			tip:AddLine(string.format("Est. per receipt: %s (%s / 100 rep)", FWC.FormatMoney(row.total), FWC.FormatMoney(row.perHundred)), 0.9, 0.9, 0.9)
 		end
+		if lastRepResult and lastRepResult.receipts and not lastRepResult.receipts.locked and (lastRepResult.receipts.rep or 0) > 0 then
+			local rp = lastRepResult.receipts
+			tip:AddLine(" ")
+			tip:AddLine(string.format("For your %s goal (%d receipts): %s%s",
+				FWC.Rep.StandingLabel(lastRepResult.targetStanding),
+				rp.receiptsNeeded or 0,
+				rp.estimate and "~" or "",
+				FWC.FormatMoney(rp.cost)), 0.25, 1, 0.5, true)
+		end
+		tip:AddLine(" ")
+		tip:AddLine("Click: open full Forged Delivery Receipt shopping list in Planner.", 0.6, 0.8, 1, true)
 	end
 	tip:Show()
 end
 
 local function OnRowClick(row, mouse)
-	if not row or row.kind == "receipt" then return end
+	if not row then return end
+	if row.kind == "receipt" then
+		if FWC.PlannerWindow and FWC.PlannerWindow.OpenWithPlan then
+			FWC.PlannerWindow.OpenWithPlan("receipts")
+		elseif FWC.PlannerWindow then
+			FWC.PlannerWindow.Show()
+		end
+		return
+	end
 	local entry = (row.kind == "writ") and row.writ or row.crate
 	if mouse == "RightButton" then
 		FWC.Scanner.StartExact(entry)
@@ -483,7 +502,7 @@ local function EnsurePanel()
 		elseif ActiveTab() == "crates" and CrateMode() == "bags" then
 			FWC.Scanner.StartQuick("bagcrates")
 		else
-			FWC.Scanner.StartQuick(ActiveTab())
+			FWC.Scanner.StartQuick("all")
 		end
 		Panel.Refresh()
 	end)
@@ -492,10 +511,8 @@ local function EnsurePanel()
 		GameTooltip:AddLine("Scan Auction House", 1, 0.82, 0)
 		if ActiveTab() == "crates" and CrateMode() == "bags" then
 			GameTooltip:AddLine("Scans prices for unfilled crates currently in your bags and their fill materials.", 1, 1, 1, true)
-		elseif ActiveTab() == "crates" then
-			GameTooltip:AddLine("Scans prices for all Waylaid Crates and their fill materials.", 1, 1, 1, true)
 		else
-			GameTooltip:AddLine("Scans prices for all Writs and their required items.", 1, 1, 1, true)
+			GameTooltip:AddLine("Scans all Writs, Waylaid Crates, and their fill materials so you can compare the cheapest and fastest way to reach your reputation goal.", 1, 1, 1, true)
 		end
 		GameTooltip:Show()
 	end)
@@ -628,11 +645,174 @@ local function EnsurePanel()
 	f.numTabs = 2
 	f.tabPadding, f.minTabWidth = TAB_PADDING, MIN_TAB_WIDTH
 
-	-- Scroll list
+	-- Goal header & Writs-vs-Receipts recommendation inside Inset
 	local inset = f.Inset or f
+	local goalHeader = CreateFrame("Frame", nil, inset, "BackdropTemplate")
+	goalHeader:SetPoint("TOPLEFT", inset, "TOPLEFT", 4, -4)
+	goalHeader:SetPoint("TOPRIGHT", inset, "TOPRIGHT", -4, -4)
+	goalHeader:SetHeight(98)
+	goalHeader:SetBackdrop({
+		bgFile = "Interface\\BUTTONS\\WHITE8X8",
+		edgeFile = "Interface\\BUTTONS\\WHITE8X8",
+		edgeSize = 1,
+	})
+	goalHeader:SetBackdropColor(0.08, 0.08, 0.11, 0.88)
+	goalHeader:SetBackdropBorderColor(0.32, 0.32, 0.38, 1)
+	f.GoalHeader = goalHeader
+
+	local repNeed = goalHeader:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	repNeed:SetPoint("TOPRIGHT", goalHeader, "TOPRIGHT", -6, -6)
+	repNeed:SetJustifyH("RIGHT")
+	repNeed:SetWordWrap(false)
+	f.RepNeed = repNeed
+
+	local repCurrent = goalHeader:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	repCurrent:SetPoint("TOPLEFT", goalHeader, "TOPLEFT", 6, -6)
+	repCurrent:SetPoint("RIGHT", repNeed, "LEFT", -6, 0)
+	repCurrent:SetJustifyH("LEFT")
+	repCurrent:SetWordWrap(false)
+	f.RepCurrent = repCurrent
+
+	local goalLabel = goalHeader:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+	goalLabel:SetPoint("TOPLEFT", goalHeader, "TOPLEFT", 6, -24)
+	goalLabel:SetText("Goal:")
+
+	f.GoalRadios = {}
+	local prevAnchor = goalLabel
+	for idx, st in ipairs(FWC.TARGET_STANDINGS) do
+		local r = CreateFrame("CheckButton", nil, goalHeader, "UIRadioButtonTemplate")
+		r:SetSize(16, 16)
+		if idx == 1 then
+			r:SetPoint("LEFT", prevAnchor, "RIGHT", 6, 0)
+		else
+			r:SetPoint("LEFT", prevAnchor.text, "RIGHT", 8, 0)
+		end
+		if not r.text then
+			r.text = r:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+			r.text:SetPoint("LEFT", r, "RIGHT", 2, 0)
+		end
+		r.text:SetText(FWC.Rep.StandingLabel(st))
+		r.standing = st
+		r:SetScript("OnClick", function(self)
+			FWC.Rep.SetGoalStanding(self.standing)
+		end)
+		f.GoalRadios[#f.GoalRadios + 1] = r
+		prevAnchor = r
+	end
+
+	local recBox = CreateFrame("Button", nil, goalHeader, "BackdropTemplate")
+	recBox:SetPoint("TOPLEFT", goalHeader, "TOPLEFT", 4, -42)
+	recBox:SetPoint("BOTTOMRIGHT", goalHeader, "BOTTOMRIGHT", -4, 4)
+	recBox:SetBackdrop({
+		bgFile = "Interface\\BUTTONS\\WHITE8X8",
+		edgeFile = "Interface\\BUTTONS\\WHITE8X8",
+		edgeSize = 1,
+	})
+	recBox:SetBackdropColor(0.11, 0.13, 0.16, 0.85)
+	recBox:SetBackdropBorderColor(0.24, 0.28, 0.34, 0.9)
+	recBox:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+
+	recBox.Line1 = recBox:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	recBox.Line1:SetPoint("TOPLEFT", recBox, "TOPLEFT", 6, -4)
+	recBox.Line1:SetPoint("RIGHT", recBox, "RIGHT", -6, 0)
+	recBox.Line1:SetJustifyH("LEFT")
+	recBox.Line1:SetWordWrap(false)
+
+	recBox.Line2 = recBox:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	recBox.Line2:SetPoint("TOPLEFT", recBox.Line1, "BOTTOMLEFT", 0, -2)
+	recBox.Line2:SetPoint("RIGHT", recBox, "RIGHT", -6, 0)
+	recBox.Line2:SetJustifyH("LEFT")
+	recBox.Line2:SetWordWrap(false)
+
+	recBox.Line3 = recBox:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	recBox.Line3:SetPoint("TOPLEFT", recBox.Line2, "BOTTOMLEFT", 0, -2)
+	recBox.Line3:SetPoint("RIGHT", recBox, "RIGHT", -6, 0)
+	recBox.Line3:SetJustifyH("LEFT")
+	recBox.Line3:SetWordWrap(false)
+
+	recBox:SetScript("OnClick", function()
+		if not FWC.PlannerWindow then return end
+		local res = lastRepResult or FWC.RoutePlanner.PlanForStanding()
+		local kind = "fastest"
+		if WritSortMode() == "cheapest" then
+			kind = (res and res.bestCheapest and res.bestCheapest.method == "receipts") and "receipts" or "cheapest"
+		else
+			kind = (res and res.bestFastest and res.bestFastest.method == "receipts") and "receipts" or "fastest"
+		end
+		if FWC.PlannerWindow.OpenWithPlan then
+			FWC.PlannerWindow.OpenWithPlan(kind)
+		else
+			FWC.PlannerWindow.Show()
+		end
+	end)
+
+	recBox:SetScript("OnEnter", function(self)
+		if not GameTooltip then return end
+		local tip = GameTooltip
+		tip:SetOwner(self, "ANCHOR_RIGHT")
+		local res = lastRepResult or FWC.RoutePlanner.PlanForStanding()
+		local st = res.status
+		tip:AddLine(string.format("%s — Goal: %s", st.name, FWC.Rep.StandingLabel(res.targetStanding)), 1, 0.82, 0)
+		local ownedCrates = 0
+		for _, c in ipairs(FWC.Crates()) do ownedCrates = ownedCrates + (FWC.BagCount(c.id) or 0) end
+		local ownedReceipts = FWC.BagCount(FWC.RECEIPT_ITEM) or 0
+		local ownedFavor = FWC.FavorOwned() or 0
+		tip:AddLine(string.format("Owned: %s %s · %d empty crate(s) · %d receipt(s)",
+			FWC.FormatNumber(ownedFavor), FWC.FavorName(), ownedCrates, ownedReceipts), 0.85, 0.9, 1, true)
+		if res.needRep <= 0 then
+			tip:AddLine("Target standing already reached!", 0.25, 1, 0.4)
+		else
+			tip:AddLine(" ")
+			if res.cheapest then
+				tip:AddLine(string.format("Cheapest Writs: %s (%d writs, +%s rep, ~%s)%s",
+					FWC.FormatMoney(res.cheapest.cost), res.cheapest.writCount or 0,
+					FWC.FormatNumber(res.cheapest.rep), FWC.FormatTime(res.cheapest.secs),
+					res.cheapest.complete and "" or " [Incomplete]"), 1, 0.85, 0.3, true)
+			end
+			if res.fastest then
+				tip:AddLine(string.format("Fastest Writs: ~%s (%d writs, +%s rep, %s)%s",
+					FWC.FormatTime(res.fastest.secs), res.fastest.writCount or 0,
+					FWC.FormatNumber(res.fastest.rep), FWC.FormatMoney(res.fastest.cost),
+					res.fastest.complete and "" or " [Incomplete]"), 0.4, 0.9, 1, true)
+			end
+			local rp = res.receipts
+			if rp and rp.locked then
+				tip:AddLine(string.format("Forged Delivery Receipts: Locked until Friendly (%s rep needed)",
+					FWC.FormatNumber(rp.repToFriendly or 0)), 0.65, 0.65, 0.65, true)
+			elseif rp then
+				tip:AddLine(string.format("Forged Delivery Receipts: %s (~%s, +%s rep)%s",
+					FWC.FormatMoney(rp.cost), FWC.FormatTime(rp.secs), FWC.FormatNumber(rp.rep),
+					rp.complete and "" or " [Incomplete]"), 0.25, 1, 0.5, true)
+				if rp.unlockWrits and (rp.unlockWrits.writCount or 0) > 0 then
+					tip:AddLine(string.format("  • Unlock Friendly: %d writ(s) (%s)",
+						rp.unlockWrits.writCount, FWC.FormatMoney(rp.unlockWrits.cost)), 0.9, 0.9, 0.9)
+				end
+				if (rp.bagShellCount or 0) > 0 then
+					tip:AddLine(string.format("  • Stamp %d empty bag crate(s) (0g)", rp.bagShellCount), 0.9, 0.9, 0.9)
+				end
+				if (rp.buyShellCount or 0) > 0 then
+					tip:AddLine(string.format("  • Buy %d cheapest empty crate(s) (%s)",
+						rp.buyShellCount, FWC.FormatMoney(rp.shellCost)), 0.9, 0.9, 0.9)
+				end
+				if (rp.bagFavorCount or 0) > 0 then
+					tip:AddLine(string.format("  • Fill %d bag crate(s) for Favor", rp.bagFavorCount), 0.9, 0.9, 0.9)
+				end
+				if (rp.buyFavorCount or 0) > 0 then
+					tip:AddLine(string.format("  • Buy & fill %d crate(s) for Favor", rp.buyFavorCount), 0.9, 0.9, 0.9)
+				end
+			end
+		end
+		tip:AddLine(" ")
+		tip:AddLine("Click to open the full shopping list & route in Planner.", 0.6, 0.8, 1, true)
+		tip:Show()
+	end)
+	recBox:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+	f.RecBox = recBox
+
+	-- Scroll list
 	if CreateScrollBoxListLinearView and ScrollUtil and ScrollUtil.InitScrollBoxListWithScrollBar then
 		local scrollBox = CreateFrame("Frame", nil, inset, "WowScrollBoxList")
-		scrollBox:SetPoint("TOPLEFT", inset, "TOPLEFT", 3, -3)
+		scrollBox:SetPoint("TOPLEFT", inset, "TOPLEFT", 3, -106)
 		scrollBox:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -22, 3)
 		local scrollBar = CreateFrame("EventFrame", nil, inset, "MinimalScrollBar")
 		scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 4, -2)
@@ -648,10 +828,144 @@ local function EnsurePanel()
 	return f
 end
 
+local function MethodLabel(method)
+	return (method == "receipts") and "Receipts" or "Writs"
+end
+
+local function RefreshGoalHeader(f, isScanning)
+	if not f.GoalHeader then return end
+	local status = FWC.Rep.GetStatus()
+	local goalStanding = FWC.Rep.GetGoalStanding(status)
+	local needRep = FWC.Rep.NeededForStanding(status, goalStanding)
+	local curLabel = FWC.Rep.StandingLabel(status.reaction)
+
+	if status.known then
+		f.RepCurrent:SetText(string.format("|cff40ff40%s|r %s / %s",
+			curLabel, FWC.FormatNumber(status.standing - status.bottom), FWC.FormatNumber(status.top - status.bottom)))
+	else
+		f.RepCurrent:SetText(string.format("|cff40ff40%s|r", curLabel))
+	end
+
+	local favor = FWC.FavorOwned()
+	if needRep <= 0 then
+		f.RepNeed:SetText("|cff40ff40Goal reached!|r")
+	else
+		f.RepNeed:SetText(string.format("|cffffd100Need %s rep|r%s",
+			FWC.FormatNumber(needRep), favor and (" · " .. FWC.FormatNumber(favor) .. " Fav") or ""))
+	end
+
+	for _, r in ipairs(f.GoalRadios or {}) do
+		if r.standing <= (status.reaction or 4) then
+			r:SetChecked(false)
+			r:Disable()
+			r.text:SetTextColor(0.45, 0.45, 0.45)
+		else
+			r:Enable()
+			local checked = (r.standing == goalStanding)
+			r:SetChecked(checked)
+			if checked then
+				r.text:SetTextColor(1, 0.82, 0)
+			else
+				r.text:SetTextColor(0.9, 0.9, 0.9)
+			end
+		end
+	end
+
+	if isScanning then
+		f.RecBox.Line1:SetText("|cffffd100Scanning all Writs & Crates...|r")
+		f.RecBox.Line2:SetText("Comparing travel speed & total gold cost once scan finishes.")
+		f.RecBox.Line3:SetText("")
+		return
+	end
+
+	local res = FWC.RoutePlanner.PlanForStanding()
+	lastRepResult = res
+
+	if res.needRep <= 0 then
+		f.RecBox.Line1:SetText("|cff40ff40Goal reached!|r You are already at " .. FWC.Rep.StandingLabel(res.targetStanding) .. ".")
+		f.RecBox.Line2:SetText("")
+		f.RecBox.Line3:SetText("")
+		return
+	end
+
+	if not res.hasWritPrices and not res.hasCratePrices then
+		f.RecBox.Line1:SetText("|cffffd100No prices yet.|r Click |cffffffffScan|r to price all Writs & Crates.")
+		f.RecBox.Line2:SetText("Compares Writs vs Forged Delivery Receipts for your goal.")
+		f.RecBox.Line3:SetText("")
+		return
+	end
+
+	local bc = res.bestCheapest
+	if not bc or bc.method == "none" then
+		f.RecBox.Line1:SetText("|cffff8844Cheapest:|r No priced options yet — click Scan")
+	elseif bc.lockedReceipts then
+		f.RecBox.Line1:SetText(string.format("|cff40ff40Cheapest:|r |cffffffffWrits|r %s%s |cffaaaaaa(Receipts at Friendly)|r",
+			FWC.FormatMoney(bc.plan.cost), bc.partial and " (Partial)" or ""))
+	else
+		local note = ""
+		if bc.partial then
+			note = " (Partial)"
+		elseif bc.savings and bc.savings > 0 then
+			note = string.format(" (saves %s)", FWC.FormatMoney(bc.savings))
+		elseif bc.altIncomplete then
+			note = (bc.method == "receipts") and " (Writs incomplete)" or " (Receipts incomplete)"
+		end
+		f.RecBox.Line1:SetText(string.format("|cff40ff40Cheapest:|r |cffffffff%s|r %s%s",
+			MethodLabel(bc.method), FWC.FormatMoney(bc.plan.cost), note))
+	end
+
+	local bf = res.bestFastest
+	if not bf or bf.method == "none" then
+		f.RecBox.Line2:SetText("|cffaaaaaaFastest:|r Scan Writs & Crates to compare travel time")
+	elseif bf.lockedReceipts then
+		f.RecBox.Line2:SetText(string.format("|cff66ddffFastest:|r |cffffffffWrits|r ~%s (%s)",
+			FWC.FormatTime(bf.plan.secs), FWC.FormatMoney(bf.plan.cost)))
+	else
+		local note = ""
+		if bf.partial then
+			note = " (Partial)"
+		elseif bf.timeSaved and bf.timeSaved > 0 then
+			note = string.format(" (%s faster)", FWC.FormatTime(bf.timeSaved))
+		end
+		f.RecBox.Line2:SetText(string.format("|cff66ddffFastest:|r |cffffffff%s|r ~%s (%s)%s",
+			MethodLabel(bf.method), FWC.FormatTime(bf.plan.secs), FWC.FormatMoney(bf.plan.cost), note))
+	end
+
+	local focus = (WritSortMode() == "cheapest") and bc or bf
+	if focus and focus.method == "receipts" and focus.plan then
+		local rp = focus.plan
+		local parts = {}
+		if rp.unlockWrits and (rp.unlockWrits.writCount or 0) > 0 then
+			parts[#parts + 1] = string.format("%d writ(s) to Friendly", rp.unlockWrits.writCount)
+		end
+		if (rp.bagShellCount or 0) > 0 then
+			parts[#parts + 1] = string.format("%d bag crate(s)", rp.bagShellCount)
+		end
+		if (rp.buyShellCount or 0) > 0 then
+			parts[#parts + 1] = string.format("buy %d empty", rp.buyShellCount)
+		end
+		local favCrates = (rp.bagFavorCount or 0) + (rp.buyFavorCount or 0)
+		if favCrates > 0 then
+			parts[#parts + 1] = string.format("fill %d for %d Fav", favCrates, rp.favorEarned or 0)
+		end
+		if #parts == 0 then
+			parts[#parts + 1] = string.format("use %d receipt(s)", rp.receiptsNeeded or 0)
+		end
+		f.RecBox.Line3:SetText("|cffccccccPlan:|r " .. table.concat(parts, " · ") .. " |cff66bbff(Click)|r")
+	elseif focus and focus.method == "writs" and focus.plan then
+		local wp = focus.plan
+		f.RecBox.Line3:SetText(string.format("|cffccccccPlan:|r %d writ(s) (+%s rep) · ~%s |cff66bbff(Click)|r",
+			wp.writCount or #wp.route, FWC.FormatNumber(wp.rep), FWC.FormatTime(wp.secs)))
+	else
+		f.RecBox.Line3:SetText("|cff66bbffClick to open Planner|r")
+	end
+end
+
 function Panel.Refresh()
 	if not panelFrame then return end
 	local tab = ActiveTab()
-	panelFrame.ScanBtn:SetText(FWC.Scanner.IsRunning() and "Stop" or "Scan")
+	local isScanning = FWC.Scanner.IsRunning()
+	panelFrame.ScanBtn:SetText(isScanning and "Stop" or "Scan")
 
 	local isWrits = (tab == "writs")
 	local mode = WritSortMode()
@@ -663,6 +977,10 @@ function Panel.Refresh()
 	panelFrame.CrateModeBtn:SetShown(not isWrits)
 	if not isWrits then
 		panelFrame.CrateModeBtn:SetText(cMode == "bags" and "Show: Bags" or "Show: All")
+	end
+
+	if panelFrame:IsShown() then
+		RefreshGoalHeader(panelFrame, isScanning)
 	end
 
 	local rows = panelFrame:IsShown() and BuildRows() or nil

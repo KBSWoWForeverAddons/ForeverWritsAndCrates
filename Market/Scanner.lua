@@ -54,6 +54,7 @@ local function SavePrice(itemID, entry)
 	entry.at = time()
 	book.items[itemID] = entry
 	book.at = time()
+	FWC.priceVersion = (FWC.priceVersion or 0) + 1
 	if FWC.AuctionatorBridge then FWC.AuctionatorBridge.Invalidate() end
 end
 
@@ -159,6 +160,45 @@ function Scanner.ShowInAuctionHouse(entry)
 	active.entry = entry
 	active.total = #ids
 	active.queue[1] = { mode = "keys", ids = ids, tries = 0 }
+	Step()
+	return true
+end
+
+-- Shows a single item (e.g. an empty crate for a Forged Delivery Receipt) in Blizzard's AH Browse list.
+function Scanner.ShowItemInAuctionHouse(itemID, wantedQty)
+	if type(itemID) ~= "number" or not Scanner.Available() or not FWC.AuctionHouseOpen() then
+		if not FWC.AuctionHouseOpen() then
+			FWC.Print("Open the Auction House to search for %s.", FWC.ItemName(itemID or 0))
+		end
+		return false
+	end
+	if active and active.kind ~= "show" then
+		Scanner.Cancel("Scan paused for your search.")
+	end
+	active = nil
+	if not IsThrottleReady() then
+		FWC.Print("Auction House is busy; try again in a moment.")
+		return false
+	end
+
+	local ah = AuctionHouseFrame
+	if ah.SetDisplayMode and AuctionHouseFrameDisplayMode and AuctionHouseFrameDisplayMode.Buy then
+		pcall(ah.SetDisplayMode, ah, AuctionHouseFrameDisplayMode.Buy)
+	end
+	if ah.TriggerEvent and AuctionHouseFrameMixin and AuctionHouseFrameMixin.Event
+		and AuctionHouseFrameMixin.Event.BrowseSearchStarted then
+		pcall(ah.TriggerEvent, ah, AuctionHouseFrameMixin.Event.BrowseSearchStarted)
+	end
+
+	local entry = { id = itemID, singleItem = true, singleQty = wantedQty }
+	if FWC.BrowseAssist and FWC.BrowseAssist.SetSingleItem then
+		FWC.BrowseAssist.SetSingleItem(itemID, wantedQty)
+	end
+
+	active = NewJob("show")
+	active.entry = entry
+	active.total = 1
+	active.queue[1] = { mode = "keys", ids = { itemID }, tries = 0 }
 	Step()
 	return true
 end
