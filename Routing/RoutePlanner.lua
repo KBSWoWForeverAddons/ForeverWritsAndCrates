@@ -688,10 +688,15 @@ local function BuildFastestSet(startPt, ownedStops, cands, needRep)
 	while rep < needRep do
 		local best, bestScore, bestAt = nil, math.huge, 1
 		for _, c in ipairs(cands) do
-			if not usedIDs[c.writ.id] then
+			if not usedIDs[c.writ.id] and (c.rep or 0) > 0 then
 				local bestDt, at = math.huge, 1
 				for k = 1, #route + 1 do
-					local prevPt = (k == 1) and startPt or route[k - 1].pos
+					local prevPt
+					if k == 1 then
+						prevPt = startPt
+					else
+						prevPt = route[k - 1] and route[k - 1].pos
+					end
 					local nextPt = route[k] and route[k].pos
 					local dt = FWC.Travel.Time(prevPt, c.pos)
 						+ (nextPt and (FWC.Travel.Time(c.pos, nextPt) - FWC.Travel.Time(prevPt, nextPt)) or 0)
