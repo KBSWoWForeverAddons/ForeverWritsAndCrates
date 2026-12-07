@@ -1,5 +1,21 @@
 # Changelog
 
+## [v1.4.0] - 2026-12-07
+
+### Added
+- **Reputation Goal Selector on Auction House Panel:** Added current standing progress, remaining reputation, owned Merchant's Favor, and **Friendly / Honored / Revered / Exalted** radio buttons right at the top of the AH side panel (synced with the Planner window).
+- **Forged Delivery Receipt Goal Planner & Method Comparison:** Evaluates full **Forged Delivery Receipt** turn-in plans alongside **Fastest Writs** and **Cheapest Writs**—accounting for owned receipts, current Merchant's Favor, and empty crates already in your bags (deciding whether to stamp bag crates as empty shells or fill them for Favor, plus buying the cheapest empty crates and Favor crates on the AH).
+- **Post-Scan Recommendation Banner & 3-Card Planner:** Shows the overall **Cheapest** and **Fastest** method right in the AH side panel after scanning, and expands the Planner (`/fwc`) to 3 cards (**Fastest Writs**, **Cheapest Writs**, **Forged Receipts**) with a click-to-buy shopping list for every crate, empty shell, and material.
+
+### Changed
+- Clicking **Scan** on the Auction House side panel now scans all Writs, Waylaid Crates, and their fill materials together so both reputation methods are priced accurately (while **Crates -> Show: Bags** still scans only your bag crates).
+- Added elevator wait and Horde-guard penalties to **The Great Lift** (`Barrens <-> Thousand Needles`) so Alliance routes between eastern Feralas and Dustwallow Marsh prefer flying **Thalanaar -> Theramore** instead of riding up the Horde-guarded lift.
+
+### Fixed
+- Fixed **Check your mailbox** reminder reappearing after every writ turn-in: checking off the mailbox step now clears pending mail state, and mid-route re-optimization no longer re-prepends the town mailbox warning.
+- Fixed mount speed detection falsely locking onto **100% mount** on 60% mount characters after taking a flight path taxi; sampling now ignores flight paths/swimming/flying and prioritizes actual observed ground mount speed.
+- Removed an off-target approach waypoint southwest of **Bath'rah the Windwatcher** in Alterac Mountains so the map pin points directly to Bath'rah at `(80.4, 66.8)`.
+
 ## [v1.3.1] - 2026-12-02
 
 ### Added
