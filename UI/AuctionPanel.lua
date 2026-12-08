@@ -15,7 +15,8 @@ local TAB_GAP = 12
 local COLOR_ACCEPTED = { 1, 0.82, 0 }
 local COLOR_TURNED_IN = { 0.5, 0.5, 0.5 }
 
-local panelFrame, toggleBtn, lastRepResult
+local panelFrame, toggleBtn, lastRepResult, lastFavorResult
+local lastListKey = nil
 
 --------------------------------------------------------------------------------
 -- Shared Formatting Helpers (also used by Tooltips.lua)
@@ -501,6 +502,8 @@ local function EnsurePanel()
 			FWC.Scanner.Cancel("Scan stopped.")
 		elseif ActiveTab() == "crates" and CrateMode() == "bags" then
 			FWC.Scanner.StartQuick("bagcrates")
+		elseif ActiveTab() == "crates" then
+			FWC.Scanner.StartQuick("crates")
 		else
 			FWC.Scanner.StartQuick("all")
 		end
@@ -511,6 +514,8 @@ local function EnsurePanel()
 		GameTooltip:AddLine("Scan Auction House", 1, 0.82, 0)
 		if ActiveTab() == "crates" and CrateMode() == "bags" then
 			GameTooltip:AddLine("Scans prices for unfilled crates currently in your bags and their fill materials.", 1, 1, 1, true)
+		elseif ActiveTab() == "crates" then
+			GameTooltip:AddLine("Scans all Waylaid Crates and their fill materials to find the cheapest way to reach your Merchant's Favor goal.", 1, 1, 1, true)
 		else
 			GameTooltip:AddLine("Scans all Writs, Waylaid Crates, and their fill materials so you can compare the cheapest and fastest way to reach your reputation goal.", 1, 1, 1, true)
 		end
@@ -809,6 +814,160 @@ local function EnsurePanel()
 	recBox:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 	f.RecBox = recBox
 
+	-- Merchant's Favor Goal header (shown when Crates tab is active)
+	local favorHeader = CreateFrame("Frame", nil, inset, "BackdropTemplate")
+	favorHeader:SetPoint("TOPLEFT", inset, "TOPLEFT", 4, -4)
+	favorHeader:SetPoint("TOPRIGHT", inset, "TOPRIGHT", -4, -4)
+	favorHeader:SetHeight(98)
+	favorHeader:SetBackdrop({
+		bgFile = "Interface\\BUTTONS\\WHITE8X8",
+		edgeFile = "Interface\\BUTTONS\\WHITE8X8",
+		edgeSize = 1,
+	})
+	favorHeader:SetBackdropColor(0.08, 0.08, 0.11, 0.88)
+	favorHeader:SetBackdropBorderColor(0.32, 0.32, 0.38, 1)
+	favorHeader:Hide()
+	f.FavorGoalHeader = favorHeader
+
+	local favorNeed = favorHeader:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	favorNeed:SetPoint("TOPRIGHT", favorHeader, "TOPRIGHT", -6, -6)
+	favorNeed:SetJustifyH("RIGHT")
+	favorNeed:SetWordWrap(false)
+	f.FavorNeed = favorNeed
+
+	local favorCurrent = favorHeader:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	favorCurrent:SetPoint("TOPLEFT", favorHeader, "TOPLEFT", 6, -6)
+	favorCurrent:SetPoint("RIGHT", favorNeed, "LEFT", -6, 0)
+	favorCurrent:SetJustifyH("LEFT")
+	favorCurrent:SetWordWrap(false)
+	f.FavorCurrent = favorCurrent
+
+	local favorGoalLabel = favorHeader:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+	favorGoalLabel:SetPoint("TOPLEFT", favorHeader, "TOPLEFT", 6, -24)
+	favorGoalLabel:SetText("Goal:")
+
+	local favorGoalBox = CreateFrame("EditBox", "FWC_AHFavorGoalInput", favorHeader, "InputBoxTemplate")
+	favorGoalBox:SetSize(66, 18)
+	favorGoalBox:SetPoint("LEFT", favorGoalLabel, "RIGHT", 10, 0)
+	favorGoalBox:SetAutoFocus(false)
+	favorGoalBox:SetNumeric(true)
+	favorGoalBox:SetMaxLetters(6)
+	favorGoalBox:SetScript("OnTextChanged", function(self, userInput)
+		if userInput then
+			FWC.Favor.SetGoal(tonumber(self:GetText()) or 0)
+		end
+	end)
+	favorGoalBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	favorGoalBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	f.FavorGoalBox = favorGoalBox
+
+	local favorGoalHint = favorHeader:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+	favorGoalHint:SetPoint("LEFT", favorGoalBox, "RIGHT", 6, 0)
+	favorGoalHint:SetPoint("RIGHT", favorHeader, "RIGHT", -6, 0)
+	favorGoalHint:SetJustifyH("LEFT")
+	favorGoalHint:SetWordWrap(false)
+	f.FavorGoalHint = favorGoalHint
+
+	local favorRecBox = CreateFrame("Button", nil, favorHeader, "BackdropTemplate")
+	favorRecBox:SetPoint("TOPLEFT", favorHeader, "TOPLEFT", 4, -44)
+	favorRecBox:SetPoint("BOTTOMRIGHT", favorHeader, "BOTTOMRIGHT", -4, 4)
+	favorRecBox:SetBackdrop({
+		bgFile = "Interface\\BUTTONS\\WHITE8X8",
+		edgeFile = "Interface\\BUTTONS\\WHITE8X8",
+		edgeSize = 1,
+	})
+	favorRecBox:SetBackdropColor(0.11, 0.13, 0.16, 0.85)
+	favorRecBox:SetBackdropBorderColor(0.24, 0.28, 0.34, 0.9)
+	favorRecBox:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+
+	favorRecBox.Line1 = favorRecBox:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	favorRecBox.Line1:SetPoint("TOPLEFT", favorRecBox, "TOPLEFT", 6, -4)
+	favorRecBox.Line1:SetPoint("RIGHT", favorRecBox, "RIGHT", -6, 0)
+	favorRecBox.Line1:SetJustifyH("LEFT")
+	favorRecBox.Line1:SetWordWrap(false)
+
+	favorRecBox.Line2 = favorRecBox:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	favorRecBox.Line2:SetPoint("TOPLEFT", favorRecBox.Line1, "BOTTOMLEFT", 0, -2)
+	favorRecBox.Line2:SetPoint("RIGHT", favorRecBox, "RIGHT", -6, 0)
+	favorRecBox.Line2:SetJustifyH("LEFT")
+	favorRecBox.Line2:SetWordWrap(false)
+
+	favorRecBox.Line3 = favorRecBox:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	favorRecBox.Line3:SetPoint("TOPLEFT", favorRecBox.Line2, "BOTTOMLEFT", 0, -2)
+	favorRecBox.Line3:SetPoint("RIGHT", favorRecBox, "RIGHT", -6, 0)
+	favorRecBox.Line3:SetJustifyH("LEFT")
+	favorRecBox.Line3:SetWordWrap(false)
+
+	favorRecBox:SetScript("OnClick", function()
+		if not FWC.PlannerWindow then return end
+		if FWC.PlannerWindow.OpenFavorTab then
+			FWC.PlannerWindow.OpenFavorTab()
+		else
+			FWC.PlannerWindow.Show()
+		end
+	end)
+
+	favorRecBox:SetScript("OnEnter", function(self)
+		if not GameTooltip then return end
+		local tip = GameTooltip
+		tip:SetOwner(self, "ANCHOR_RIGHT")
+		local res = lastFavorResult or FWC.Valuation.PlanFavorGoal()
+		tip:AddLine(FWC.FavorName() .. " Goal", 1, 0.82, 0)
+		tip:AddLine(string.format("Current: %s · Goal: %s · Need: %s",
+			FWC.FormatNumber(res.owned),
+			res.goal > 0 and FWC.FormatNumber(res.goal) or "Not set",
+			FWC.FormatNumber(res.need)), 0.85, 0.9, 1, true)
+		if res.bagCratesTotal > 0 then
+			tip:AddLine(string.format("Unfilled crates in bags: %d (0g shell cost)", res.bagCratesTotal), 0.25, 1, 0.5)
+		end
+		local cheap = res.cheapest or res.plan
+		local fast = res.fastest
+		if res.goal <= 0 then
+			tip:AddLine(" ")
+			tip:AddLine("Type how much total Merchant's Favor you want (e.g. 30, 60, 270).", 0.9, 0.9, 0.9, true)
+		elseif res.need <= 0 then
+			tip:AddLine("Target Merchant's Favor already reached!", 0.25, 1, 0.4)
+		elseif (cheap and cheap.achieved > 0) or (fast and fast.achieved > 0) then
+			tip:AddLine(" ")
+			if cheap and cheap.achieved > 0 then
+				tip:AddLine(string.format("Cheapest: %s%s (%d crate%s: %d bag, %d AH -> +%s Fav)%s",
+					cheap.estimate and "~" or "", FWC.FormatMoney(cheap.cost),
+					cheap.crateCount, cheap.crateCount == 1 and "" or "s",
+					cheap.bagCount or 0, cheap.buyCount or 0,
+					FWC.FormatNumber(cheap.achieved),
+					cheap.complete and "" or " [Partial]"), 0.25, 1, 0.5, true)
+			end
+			if fast and fast.achieved > 0 then
+				local diffStr = (cheap and fast.crateCount < cheap.crateCount)
+					and string.format(", %d fewer", cheap.crateCount - fast.crateCount) or ""
+				tip:AddLine(string.format("Fastest (Fewest Crates): %d crate%s (%s%s -> +%s Fav%s)%s",
+					fast.crateCount, fast.crateCount == 1 and "" or "s",
+					fast.estimate and "~" or "", FWC.FormatMoney(fast.cost),
+					FWC.FormatNumber(fast.achieved), diffStr,
+					fast.complete and "" or " [Partial]"), 0.4, 0.9, 1, true)
+			end
+			local preview = (cheap and cheap.achieved > 0) and cheap or fast
+			local shown = 0
+			for _, p in ipairs(preview.picks or {}) do
+				shown = shown + 1
+				if shown > 6 then
+					tip:AddLine(string.format("  ... and %d more in Planner", #preview.picks - 6), 0.7, 0.7, 0.7)
+					break
+				end
+				local tag = p.fromBag and "|cff40ff40[Bag]|r" or "|cffffd100[Buy]|r"
+				tip:AddLine(string.format("  %s %dx %s + %dx %s (%s, +%s Fav)",
+					tag, p.n, FWC.ItemName(p.crate.id),
+					p.bundle.count * p.n, FWC.ItemName(p.item),
+					FWC.FormatMoney(p.cost), FWC.FormatNumber(p.value)), 0.9, 0.9, 0.9, true)
+			end
+		end
+		tip:AddLine(" ")
+		tip:AddLine("Click to compare & buy in Planner.", 0.6, 0.8, 1, true)
+		tip:Show()
+	end)
+	favorRecBox:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+	f.FavorRecBox = favorRecBox
+
 	-- Scroll list
 	if CreateScrollBoxListLinearView and ScrollUtil and ScrollUtil.InitScrollBoxListWithScrollBar then
 		local scrollBox = CreateFrame("Frame", nil, inset, "WowScrollBoxList")
@@ -961,6 +1120,103 @@ local function RefreshGoalHeader(f, isScanning)
 	end
 end
 
+local function RefreshFavorGoalHeader(f, isScanning)
+	if not f.FavorGoalHeader then return end
+	if isScanning then
+		local need, owned, goal = FWC.Favor.Needed()
+		f.FavorCurrent:SetText(string.format("|cff40ff40Current:|r %s Favor", FWC.FormatNumber(owned)))
+		if goal <= 0 then
+			f.FavorNeed:SetText("|cffaaaaaaSet a goal below|r")
+		elseif need <= 0 then
+			f.FavorNeed:SetText("|cff40ff40Goal reached!|r")
+		else
+			f.FavorNeed:SetText(string.format("|cffffd100Need %s more|r", FWC.FormatNumber(need)))
+		end
+		if f.FavorGoalBox and not f.FavorGoalBox:HasFocus() then
+			f.FavorGoalBox:SetText(goal > 0 and tostring(goal) or "")
+		end
+		f.FavorRecBox.Line1:SetText("|cffffd100Scanning Crates & fill materials...|r")
+		f.FavorRecBox.Line2:SetText("Calculating cheapest & fewest-crate paths once scan finishes.")
+		f.FavorRecBox.Line3:SetText("")
+		return
+	end
+
+	local res = FWC.Valuation.PlanFavorGoal()
+	lastFavorResult = res
+
+	f.FavorCurrent:SetText(string.format("|cff40ff40Current:|r %s Favor", FWC.FormatNumber(res.owned)))
+	if res.goal <= 0 then
+		f.FavorNeed:SetText("|cffaaaaaaSet a goal below|r")
+	elseif res.need <= 0 then
+		f.FavorNeed:SetText("|cff40ff40Goal reached!|r")
+	else
+		f.FavorNeed:SetText(string.format("|cffffd100Need %s more|r", FWC.FormatNumber(res.need)))
+	end
+
+	if f.FavorGoalBox and not f.FavorGoalBox:HasFocus() then
+		f.FavorGoalBox:SetText(res.goal > 0 and tostring(res.goal) or "")
+	end
+	if res.bagCratesTotal > 0 then
+		f.FavorGoalHint:SetText(string.format("total · %d bag crate(s)", res.bagCratesTotal))
+	else
+		f.FavorGoalHint:SetText("total Favor (e.g. 60, 270)")
+	end
+
+	if res.goal <= 0 then
+		f.FavorRecBox.Line1:SetText("|cffffd100Enter a Favor goal|r (e.g. 30, 60, 270) above.")
+		f.FavorRecBox.Line2:SetText("Accounts for Favor you own and unfilled crates in your bags.")
+		f.FavorRecBox.Line3:SetText("|cff66bbffClick to open Favor tab in Planner|r")
+		return
+	end
+
+	if res.need <= 0 then
+		f.FavorRecBox.Line1:SetText(string.format("|cff40ff40Goal reached!|r You have %s / %s %s.",
+			FWC.FormatNumber(res.owned), FWC.FormatNumber(res.goal), FWC.FavorName()))
+		f.FavorRecBox.Line2:SetText("")
+		f.FavorRecBox.Line3:SetText("")
+		return
+	end
+
+	local cheap = res.cheapest or res.plan
+	local fast = res.fastest
+	if (not cheap or cheap.achieved <= 0) and (not fast or fast.achieved <= 0) then
+		f.FavorRecBox.Line1:SetText("|cffffd100No crate prices yet.|r Click |cffffffffScan|r to price Crates.")
+		f.FavorRecBox.Line2:SetText("Compares Cheapest gold vs Fewest crates for your Favor goal.")
+		f.FavorRecBox.Line3:SetText("|cff66bbffClick to open Favor tab in Planner|r")
+		return
+	end
+
+	if cheap and cheap.achieved > 0 then
+		local note = ""
+		if not cheap.complete then
+			note = " |cffffaa44(Partial)|r"
+		elseif fast and fast.complete and fast.cost > cheap.cost then
+			note = string.format(" (saves %s)", FWC.FormatMoney(fast.cost - cheap.cost))
+		end
+		f.FavorRecBox.Line1:SetText(string.format("|cff40ff40Cheapest:|r |cffffffff%s%s|r (%d crate%s)%s",
+			cheap.estimate and "~" or "", FWC.FormatMoney(cheap.cost),
+			cheap.crateCount, cheap.crateCount == 1 and "" or "s", note))
+	else
+		f.FavorRecBox.Line1:SetText("|cffaaaaaaCheapest:|r No priced crates")
+	end
+
+	if fast and fast.achieved > 0 then
+		if cheap and fast.crateCount < cheap.crateCount then
+			local fewer = cheap.crateCount - fast.crateCount
+			local pTag = (not fast.complete) and " |cffffaa44(Partial)|r" or ""
+			f.FavorRecBox.Line2:SetText(string.format("|cff66ddffFastest:|r |cffffffff%d crate%s|r (%s%s, %d fewer)%s",
+				fast.crateCount, fast.crateCount == 1 and "" or "s",
+				fast.estimate and "~" or "", FWC.FormatMoney(fast.cost), fewer, pTag))
+		else
+			f.FavorRecBox.Line2:SetText(string.format("|cff66ddffFastest:|r |cffffffffSame|r (%d crate%s — cheapest is fastest!)",
+				fast.crateCount, fast.crateCount == 1 and "" or "s"))
+		end
+	else
+		f.FavorRecBox.Line2:SetText("")
+	end
+	f.FavorRecBox.Line3:SetText("|cff66bbffClick to compare & buy in Planner|r")
+end
+
 function Panel.Refresh()
 	if not panelFrame or not panelFrame:IsShown() then return end
 	local tab = ActiveTab()
@@ -979,11 +1235,23 @@ function Panel.Refresh()
 		panelFrame.CrateModeBtn:SetText(cMode == "bags" and "Show: Bags" or "Show: All")
 	end
 
+	if panelFrame.GoalHeader then panelFrame.GoalHeader:SetShown(isWrits) end
+	if panelFrame.FavorGoalHeader then panelFrame.FavorGoalHeader:SetShown(not isWrits) end
+
 	if panelFrame:IsShown() then
-		RefreshGoalHeader(panelFrame, isScanning)
+		if isWrits then
+			RefreshGoalHeader(panelFrame, isScanning)
+		else
+			RefreshFavorGoalHeader(panelFrame, isScanning)
+		end
 	end
 
-	local rows = panelFrame:IsShown() and BuildRows() or nil
+	local listKey = tab .. ":" .. (isWrits and mode or cMode)
+	local rebuildList = (not isScanning) or (lastListKey ~= listKey)
+	local rows = rebuildList and BuildRows() or nil
+	if rebuildList then
+		lastListKey = listKey
+	end
 
 	local scanStatus = FWC.Scanner.StatusText()
 	if scanStatus then

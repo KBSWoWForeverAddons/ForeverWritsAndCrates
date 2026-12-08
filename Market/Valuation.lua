@@ -314,7 +314,13 @@ end
 --------------------------------------------------------------------------------
 -- Greedy Favor Calculator (handles stock depletion across shared materials)
 --------------------------------------------------------------------------------
+local cachedCrateOffers = nil
+
 function V.CrateOffers(crates)
+	local isDefault = (crates == nil or crates == FWC.Crates())
+	if isDefault and cachedCrateOffers and #cachedCrateOffers > 0 then
+		return cachedCrateOffers
+	end
 	local offers = {}
 	for _, c in ipairs(crates or FWC.Crates()) do
 		local favor = FWC.CrateFavor(c)
@@ -333,104 +339,12 @@ function V.CrateOffers(crates)
 			end
 		end
 	end
+	if isDefault and #offers > 0 then
+		cachedCrateOffers = offers
+	end
 	return offers
 end
 
-function V.PlanFavor(book, targetFavor)
-	local plan = { target = targetFavor, achieved = 0, cost = 0, picks = {}, estimate = false, complete = false, used = {} }
-	if type(targetFavor) ~= "number" or targetFavor <= 0 then
-		plan.complete = true
-		return plan
-	end
-	local offers = V.CrateOffers()
-	local used, byOffer = plan.used, {}
-
-	local function Marginal(offer)
-		local total, est = 0, false
-		for _, part in ipairs(offer.items) do
-			local entry = book.items[part.id]
-			if type(entry) ~= "table" then return nil end
-			local have = used[part.id] or 0
-			if type(entry.exact) ~= "table" then
-				local qty = tonumber(entry.qty)
-				if type(entry.min) == "number" and (qty == nil or qty >= (have + part.count)) then
-					total = total + entry.min * part.count
-					est = true
-				else
-					return nil
-				end
-			else
-				local afterCost, afterEst = QuoteCostOnly(entry, have + part.count)
-				if not afterCost then return nil end
-				local beforeCost = have > 0 and QuoteCostOnly(entry, have) or 0
-				total = total + afterCost - (beforeCost or 0)
-				if afterEst then est = true end
-			end
-		end
-		return total, est
-	end
-
-	for _ = 1, V.MAX_PLAN_STEPS do
-		if plan.achieved >= targetFavor then break end
-		local best, bestCost, bestRatio, bestEst
-		for _, offer in ipairs(offers) do
-			local cost, est = Marginal(offer)
-			if cost then
-				local ratio = cost / offer.value
-				if not best or ratio < bestRatio or (ratio == bestRatio and cost < bestCost) then
-					best, bestCost, bestRatio, bestEst = offer, cost, ratio, est
-				end
-			end
-		end
-		if not best then break end
-
-		local take = 1
-		local allFlat = true
-		for _, part in ipairs(best.items) do
-			local e = book.items[part.id]
-			if type(e) ~= "table" or type(e.exact) == "table" then
-				allFlat = false
-				break
-			end
-		end
-		if allFlat then
-			local maxTake = math.ceil((targetFavor - plan.achieved) / best.value)
-			for _, part in ipairs(best.items) do
-				local e = book.items[part.id]
-				local qty = tonumber(e.qty)
-				if qty ~= nil then
-					local avail = math.max(0, qty - (used[part.id] or 0))
-					maxTake = math.min(maxTake, math.floor(avail / part.count))
-				end
-			end
-			take = math.max(1, math.floor(maxTake))
-		end
-
-		for _, part in ipairs(best.items) do
-			used[part.id] = (used[part.id] or 0) + part.count * take
-		end
-		local pick = byOffer[best]
-		if not pick then
-			pick = { offer = best, n = 0, cost = 0, value = 0 }
-			byOffer[best] = pick
-			plan.picks[#plan.picks + 1] = pick
-		end
-		local addCost = bestCost * take
-		local addVal = best.value * take
-		pick.n = pick.n + take
-		pick.cost = pick.cost + addCost
-		pick.value = pick.value + addVal
-		plan.cost = plan.cost + addCost
-		plan.achieved = plan.achieved + addVal
-		if bestEst then plan.estimate = true end
-	end
-	plan.complete = plan.achieved >= targetFavor
-	return plan
-end
-
---------------------------------------------------------------------------------
--- Full Forged Delivery Receipt Calculator (favor + empty shells + bag crates)
---------------------------------------------------------------------------------
 local function AvailableStock(entry, usedQty)
 	if type(entry) ~= "table" then return 0 end
 	if type(entry.exact) == "table" then
@@ -464,6 +378,231 @@ local function MarginalItemCost(book, usedAH, itemID, count)
 	local beforeCost = have > 0 and QuoteCostOnly(entry, have) or 0
 	return afterCost - (beforeCost or 0), est
 end
+
+function V.PlanFavor(book, targetFavor, mode)
+	mode = (mode == "fastest") and "fastest" or "cheapest"
+	local plan = {
+		mode = mode,
+		target = targetFavor or 0,
+		achieved = 0,
+		cost = 0,
+		bagCount = 0,
+		buyCount = 0,
+		crateCount = 0,
+		picks = {},
+		estimate = false,
+		complete = false,
+		short = 0,
+		used = {},
+	}
+	if type(targetFavor) ~= "number" or targetFavor <= 0 then
+		plan.complete = true
+		return plan
+	end
+
+	local crates = FWC.Crates()
+	local bagPool = {}
+	for _, c in ipairs(crates) do
+		local cnt = FWC.BagCount(c.id) or 0
+		if cnt > 0 then
+			bagPool[c.id] = cnt
+		end
+	end
+
+	local offers = V.CrateOffers(crates)
+	local used, byKey = plan.used, {}
+
+	for _ = 1, V.MAX_PLAN_STEPS do
+		if plan.achieved >= targetFavor then break end
+		local remaining = targetFavor - plan.achieved
+
+		local minFavorThreshold = 0
+		local maxFavor = nil
+		if mode == "fastest" then
+			for _, c in ipairs(crates) do
+				if (bagPool[c.id] or 0) > 0 then
+					local favor = FWC.CrateFavor(c)
+					if favor and (not maxFavor or favor > maxFavor) then
+						for _, b in ipairs(c.bundles or {}) do
+							local hit = false
+							for _, itemID in ipairs(b.items or {}) do
+								if MarginalItemCost(book, used, itemID, b.count) then
+									maxFavor = favor
+									hit = true
+									break
+								end
+							end
+							if hit then break end
+						end
+					end
+				end
+			end
+			for _, offer in ipairs(offers) do
+				if not maxFavor or offer.value > maxFavor then
+					if MarginalItemCost(book, used, offer.entry.id, 1)
+						and MarginalItemCost(book, used, offer.item, offer.bundle.count) then
+						maxFavor = offer.value
+					end
+				end
+			end
+			if not maxFavor then break end
+			local minCrates = math.ceil(remaining / maxFavor)
+			minFavorThreshold = math.ceil(remaining / minCrates)
+		end
+
+		local bestFromBag, bestCrate, bestBundle, bestItem, bestFavor, bestCost, bestRatio, bestEst
+		local function Consider(fromBag, c, b, itemID, favor, cost, est)
+			if mode == "fastest" and favor < minFavorThreshold then return end
+			local effectiveVal = (mode == "fastest") and math.min(favor, remaining) or favor
+			local ratio = cost / effectiveVal
+			if not bestRatio
+				or ratio < bestRatio
+				or (ratio == bestRatio and fromBag and not bestFromBag)
+				or (ratio == bestRatio and fromBag == bestFromBag and cost < bestCost)
+				or (ratio == bestRatio and fromBag == bestFromBag and cost == bestCost and favor > bestFavor) then
+				bestFromBag, bestCrate, bestBundle, bestItem, bestFavor, bestCost, bestRatio, bestEst =
+					fromBag, c, b, itemID, favor, cost, ratio, est
+			end
+		end
+
+		-- 1. Unfilled crates already in bags (0g crate shell cost)
+		for _, c in ipairs(crates) do
+			if (bagPool[c.id] or 0) > 0 then
+				local favor = FWC.CrateFavor(c)
+				if favor and (mode ~= "fastest" or favor >= minFavorThreshold) then
+					for _, b in ipairs(c.bundles or {}) do
+						for _, itemID in ipairs(b.items or {}) do
+							local matCost, est = MarginalItemCost(book, used, itemID, b.count)
+							if matCost then
+								Consider(true, c, b, itemID, favor, matCost, est)
+							end
+						end
+					end
+				end
+			end
+		end
+
+		-- 2. Buy empty crate + fill materials on AH
+		for _, offer in ipairs(offers) do
+			if mode ~= "fastest" or offer.value >= minFavorThreshold then
+				local crateCost, est1 = MarginalItemCost(book, used, offer.entry.id, 1)
+				if crateCost then
+					local matCost, est2 = MarginalItemCost(book, used, offer.item, offer.bundle.count)
+					if matCost then
+						Consider(false, offer.entry, offer.bundle, offer.item, offer.value, crateCost + matCost, est1 or est2)
+					end
+				end
+			end
+		end
+
+		if not bestCrate then break end
+
+		local take = 1
+		local mEntry = book.items[bestItem]
+		local allowChunk = (mode == "cheapest") or (maxFavor and remaining > maxFavor * 2)
+		local targetTake = (mode == "cheapest")
+			and math.ceil(remaining / bestFavor)
+			or (allowChunk and math.floor((remaining - maxFavor) / bestFavor) or 1)
+
+		if bestFromBag then
+			if allowChunk and type(mEntry) == "table" and type(mEntry.exact) ~= "table" then
+				local maxTake = math.min(
+					targetTake,
+					bagPool[bestCrate.id],
+					math.floor(AvailableStock(mEntry, used[bestItem] or 0) / bestBundle.count)
+				)
+				take = math.max(1, math.floor(maxTake))
+			end
+			bagPool[bestCrate.id] = bagPool[bestCrate.id] - take
+		else
+			local cEntry = book.items[bestCrate.id]
+			if allowChunk and type(cEntry) == "table" and type(cEntry.exact) ~= "table"
+				and type(mEntry) == "table" and type(mEntry.exact) ~= "table" then
+				local maxTake = math.min(
+					targetTake,
+					AvailableStock(cEntry, used[bestCrate.id] or 0),
+					math.floor(AvailableStock(mEntry, used[bestItem] or 0) / bestBundle.count)
+				)
+				take = math.max(1, math.floor(maxTake))
+			end
+			used[bestCrate.id] = (used[bestCrate.id] or 0) + take
+		end
+
+		used[bestItem] = (used[bestItem] or 0) + bestBundle.count * take
+
+		local key = (bestFromBag and "bag:" or "buy:") .. bestCrate.id .. ":" .. bestItem
+		local pick = byKey[key]
+		if not pick then
+			pick = {
+				offer = { entry = bestCrate, bundle = bestBundle, item = bestItem, value = bestFavor },
+				crate = bestCrate,
+				bundle = bestBundle,
+				item = bestItem,
+				fromBag = bestFromBag,
+				n = 0,
+				cost = 0,
+				value = 0,
+			}
+			byKey[key] = pick
+			plan.picks[#plan.picks + 1] = pick
+		end
+
+		local addCost = bestCost * take
+		local addVal = bestFavor * take
+		pick.n = pick.n + take
+		pick.cost = pick.cost + addCost
+		pick.value = pick.value + addVal
+		if bestFromBag then
+			plan.bagCount = plan.bagCount + take
+		else
+			plan.buyCount = plan.buyCount + take
+		end
+		plan.crateCount = plan.crateCount + take
+		plan.cost = plan.cost + addCost
+		plan.achieved = plan.achieved + addVal
+		if bestEst then plan.estimate = true end
+	end
+
+	plan.complete = plan.achieved >= targetFavor
+	plan.short = math.max(0, targetFavor - plan.achieved)
+	return plan
+end
+
+local lastFavorGoalCache = { key = nil, result = nil }
+
+function V.PlanFavorGoal()
+	local need, owned, goal = FWC.Favor.Needed()
+	local key = goal .. ":" .. owned .. ":" .. (FWC.priceVersion or 0) .. ":" .. (FWC.bagVersion or 0) .. ":" .. (FWC.stateVersion or 0)
+	if lastFavorGoalCache.key == key and lastFavorGoalCache.result then
+		return lastFavorGoalCache.result
+	end
+
+	local bagCratesTotal = 0
+	for _, c in ipairs(FWC.Crates()) do
+		bagCratesTotal = bagCratesTotal + (FWC.BagCount(c.id) or 0)
+	end
+
+	local book = FWC.Prices()
+	local cheapest = V.PlanFavor(book, need, "cheapest")
+	local fastest = V.PlanFavor(book, need, "fastest")
+
+	local res = {
+		goal = goal,
+		owned = owned,
+		need = need,
+		bagCratesTotal = bagCratesTotal,
+		cheapest = cheapest,
+		fastest = fastest,
+		plan = cheapest,
+	}
+	lastFavorGoalCache.key = key
+	lastFavorGoalCache.result = res
+	return res
+end
+
+--------------------------------------------------------------------------------
+-- Full Forged Delivery Receipt Calculator (favor + empty shells + bag crates)
+--------------------------------------------------------------------------------
 
 function V.PlanReceipts(book, repNeeded)
 	local plan = {

@@ -149,6 +149,9 @@ function FWC.InitDB()
 	if db.planner.planKind ~= "fastest" and db.planner.planKind ~= "cheapest" and db.planner.planKind ~= "receipts" then
 		db.planner.planKind = "fastest"
 	end
+	if db.planner.favorPlanKind ~= "fastest" and db.planner.favorPlanKind ~= "cheapest" then
+		db.planner.favorPlanKind = "cheapest"
+	end
 	db.minimap = type(db.minimap) == "table" and db.minimap or {}
 	if db.minimap.shown == nil then db.minimap.shown = true end
 	if db.minimap.angle == nil then db.minimap.angle = 210 end
@@ -164,6 +167,11 @@ function FWC.InitDB()
 	if cdb.guideShown == nil then cdb.guideShown = false end
 	if cdb.repGoalStanding ~= 5 and cdb.repGoalStanding ~= 6 and cdb.repGoalStanding ~= 7 and cdb.repGoalStanding ~= 8 then
 		cdb.repGoalStanding = nil
+	end
+	if type(cdb.favorGoal) ~= "number" or cdb.favorGoal <= 0 then
+		cdb.favorGoal = nil
+	else
+		cdb.favorGoal = floor(cdb.favorGoal)
 	end
 	FWC.charDB = cdb
 	FWC.loaded = true
@@ -503,6 +511,31 @@ end
 function FWC.FavorOwned()
 	local info = GetFavorCurrencyInfo()
 	return (info and type(info.quantity) == "number") and info.quantity or nil
+end
+
+FWC.Favor = {}
+
+function FWC.Favor.GetGoal()
+	return (FWC.charDB and type(FWC.charDB.favorGoal) == "number" and FWC.charDB.favorGoal > 0) and FWC.charDB.favorGoal or 0
+end
+
+function FWC.Favor.SetGoal(amount)
+	if not FWC.charDB then return end
+	local n = tonumber(amount)
+	if n and n > 0 then
+		FWC.charDB.favorGoal = floor(n)
+	else
+		FWC.charDB.favorGoal = nil
+	end
+	FWC.stateVersion = (FWC.stateVersion or 0) + 1
+	FWC.RefreshUI()
+end
+
+function FWC.Favor.Needed(goal)
+	local target = (type(goal) == "number") and floor(goal) or FWC.Favor.GetGoal()
+	if target < 0 then target = 0 end
+	local owned = FWC.FavorOwned() or 0
+	return math.max(0, target - owned), owned, target
 end
 
 --------------------------------------------------------------------------------
@@ -1082,6 +1115,7 @@ end
 local function PrintHelp()
 	FWC.Print("Commands:")
 	FWC.Print("  |cffffd100/fwc|r - open or close the Planner & Calculator")
+	FWC.Print("  |cffffd100/fwc favor [amount]|r - set or view your Merchant's Favor goal")
 	FWC.Print("  |cffffd100/fwc route|r - build a turn-in route for writs currently in your bags")
 	FWC.Print("  |cffffd100/fwc guide|r - show or hide the Route Guide window")
 	FWC.Print("  |cffffd100/fwc panel|r - toggle the Auction House side panel")
@@ -1104,6 +1138,19 @@ SlashCmdList["FOREVERWRITS"] = function(msg)
 
 	if cmd == "" or cmd == "plan" or cmd == "calc" then
 		if FWC.PlannerWindow then FWC.PlannerWindow.Toggle() end
+	elseif cmd == "favor" then
+		if rest == "clear" or rest == "0" then
+			FWC.Favor.SetGoal(nil)
+			FWC.Print("Cleared Merchant's Favor goal.")
+		elseif rest ~= "" and tonumber(rest) and tonumber(rest) > 0 then
+			local amt = floor(tonumber(rest))
+			FWC.Favor.SetGoal(amt)
+			FWC.Print("Merchant's Favor goal set to %s.", FWC.FormatNumber(amt))
+		elseif FWC.PlannerWindow and FWC.PlannerWindow.OpenFavorTab then
+			FWC.PlannerWindow.OpenFavorTab()
+		elseif FWC.PlannerWindow then
+			FWC.PlannerWindow.Show()
+		end
 	elseif cmd == "route" or cmd == "bags" then
 		if FWC.RoutePlanner and FWC.RouteGuide then
 			local plan = FWC.RoutePlanner.PlanOwnedWrits()

@@ -13,8 +13,10 @@ local function FindTierInText(text)
 end
 
 local function DetectFilledCrateFavor(id, data)
-	local info = FWC.ItemInfo(id)
-	local name = info and info.name
+	local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or nil
+	if (not name or name == "") and type(data) == "table" and type(data.lines) == "table" and data.lines[1] then
+		name = data.lines[1].leftText
+	end
 	if not name or name == "" then return nil end
 	local lowerName = name:lower()
 
@@ -61,7 +63,7 @@ local function DetectFilledCrateFavor(id, data)
 	end
 
 	if not tier then return nil end
-	local q = FWC.ItemQuality(id, 1)
+	local q = (C_Item and C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)) or 1
 	local byQ = FWC.FAVOR_BY_TIER[tier]
 	return byQ and byQ[q] or nil
 end

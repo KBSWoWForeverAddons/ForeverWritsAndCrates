@@ -18,6 +18,8 @@ local builtSide = nil
 local builtRideSpeed = nil
 local lastMountedSpeed = nil
 local distCache = {}
+local distCacheRows = 0
+local MAX_DIST_CACHE_ROWS = 400
 local nodeDistCache = {}
 local cachedSpeed, cachedSpeedLabel, cachedSpeedAt, cachedMountBracket = nil, nil, nil, nil
 local SPEED_CACHE_TTL = 2.0
@@ -273,6 +275,7 @@ function Travel.Reset()
 	cachedSpeedAt = nil
 	cachedMountBracket = nil
 	wipe(distCache)
+	distCacheRows = 0
 	wipe(nodeDistCache)
 end
 
@@ -309,6 +312,7 @@ local function BuildGraph()
 		return graphNodes, graphByZone
 	end
 	wipe(distCache)
+	distCacheRows = 0
 	wipe(nodeDistCache)
 
 	local nodes = {}
@@ -702,7 +706,15 @@ function Travel.Time(startPt, endPt)
 		local distYds = Travel.Distance(startPt, endPt)
 		local direct = distYds / rideSpeed * 1.1
 		if direct < 120 then
-			if not row then row = {}; distCache[k1] = row end
+			if not row then
+				if distCacheRows >= MAX_DIST_CACHE_ROWS then
+					wipe(distCache)
+					distCacheRows = 0
+				end
+				row = {}
+				distCache[k1] = row
+				distCacheRows = distCacheRows + 1
+			end
 			row[k2] = direct
 			return direct
 		end
@@ -728,7 +740,15 @@ function Travel.Time(startPt, endPt)
 	end
 
 	if best == math.huge then best = 900 end
-	if not row then row = {}; distCache[k1] = row end
+	if not row then
+		if distCacheRows >= MAX_DIST_CACHE_ROWS then
+			wipe(distCache)
+			distCacheRows = 0
+		end
+		row = {}
+		distCache[k1] = row
+		distCacheRows = distCacheRows + 1
+	end
 	row[k2] = best
 	return best
 end

@@ -16,6 +16,7 @@ local TAB_GAP = 10
 local frame
 local activeTab = "rep" -- "rep", "favor", "zones", "quests"
 local selectedPlanKind = "fastest" -- "fastest", "cheapest", or "receipts"
+local selectedFavorKind = "cheapest" -- "fastest" or "cheapest"
 local lastRepResult = nil
 
 local function ResizeTabs(f)
@@ -132,9 +133,14 @@ local function OnRowEnter(btn)
 			tip:AddLine("Click (at AH): open writ & item in AH Browse list with auto quantity.", 0.6, 0.8, 1, true)
 		end
 	elseif row.mode == "favorPick" and row.pick then
-		local crate = row.pick.offer.entry
+		local crate = row.pick.crate or (row.pick.offer and row.pick.offer.entry)
 		local eval = FWC.Valuation.EvaluateCrate(FWC.Prices(), crate)
 		tip:AddLine(FWC.ItemName(crate.id), FWC.QualityColor(eval.quality))
+		if row.pick.fromBag then
+			tip:AddLine("Use unfilled crate from your bags (0g crate shell cost).", 0.25, 1, 0.5, true)
+		else
+			tip:AddLine("Buy crate + fill materials from the Auction House.", 1, 0.82, 0, true)
+		end
 		tip:AddLine(" ")
 		if FWC.AuctionPanel then FWC.AuctionPanel.AddCrateTooltipLines(tip, eval) end
 		tip:AddLine(" ")
@@ -290,14 +296,21 @@ local function InitRow(btn, row)
 
 	elseif row.mode == "favorPick" then
 		local p = row.pick
-		local offer = p.offer
-		local info = FWC.ItemInfo(offer.entry.id)
+		local crate = p.crate or (p.offer and p.offer.entry)
+		local bundle = p.bundle or (p.offer and p.offer.bundle)
+		local itemID = p.item or (p.offer and p.offer.item)
+		local info = FWC.ItemInfo(crate.id)
 		btn.Icon:SetTexture(info.icon or FWC.CRATE_ICON)
-		btn.Name:SetText(string.format("%d x %s", p.n, FWC.ItemName(offer.entry.id)))
-		btn.Name:SetTextColor(FWC.QualityColor(FWC.ItemQuality(offer.entry.id, offer.entry.quality)))
-		btn.Sub:SetText(string.format("with %d x %s", offer.bundle.count * p.n, FWC.ItemName(offer.item)))
+		local tag = p.fromBag and "|cff40ff40[Bag]|r " or "|cffffd100[Buy]|r "
+		btn.Name:SetText(string.format("%s%d x %s", tag, p.n, FWC.ItemName(crate.id)))
+		btn.Name:SetTextColor(FWC.QualityColor(FWC.ItemQuality(crate.id, crate.quality)))
+		if p.fromBag then
+			btn.Sub:SetText(string.format("Fill bag crate with %d x %s", bundle.count * p.n, FWC.ItemName(itemID)))
+		else
+			btn.Sub:SetText(string.format("Buy crate + %d x %s", bundle.count * p.n, FWC.ItemName(itemID)))
+		end
 		btn.RightTop:SetText(FWC.FormatMoney(p.cost))
-		btn.RightSub:SetText(FWC.FormatNumber(p.value) .. " favor")
+		btn.RightSub:SetText("+" .. FWC.FormatNumber(p.value) .. " favor")
 
 	elseif row.mode == "zoneHeader" then
 		local g = row.group
@@ -644,13 +657,13 @@ local function EnsureFrame()
 	local favorGroup = CreateFrame("Frame", nil, inset)
 	favorGroup:SetPoint("TOPLEFT", inset, "TOPLEFT", 10, -10)
 	favorGroup:SetPoint("TOPRIGHT", inset, "TOPRIGHT", -10, -10)
-	favorGroup:SetHeight(72)
+	favorGroup:SetHeight(134)
 	favorGroup:Hide()
 	f.FavorGroup = favorGroup
 
 	local favLbl = favorGroup:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	favLbl:SetPoint("TOPLEFT", 0, -4)
-	favLbl:SetText("Merchant's Favor wanted:")
+	favLbl:SetText("Target Merchant's Favor:")
 
 	local favBox = CreateFrame("EditBox", "FWC_FavorInput", favorGroup, "InputBoxTemplate")
 	favBox:SetSize(72, 22)
@@ -659,21 +672,35 @@ local function EnsureFrame()
 	favBox:SetNumeric(true)
 	favBox:SetMaxLetters(6)
 	favBox:SetScript("OnTextChanged", function(self, userInput)
-		if userInput and FWC.db then
-			FWC.db.planner.favorWanted = tonumber(self:GetText()) or 0
-			PlannerUI.Refresh()
+		if userInput then
+			FWC.Favor.SetGoal(tonumber(self:GetText()) or 0)
 		end
 	end)
 	favBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 	favBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 	f.FavorBox = favBox
 
-	local favSummary = favorGroup:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-	favSummary:SetPoint("TOPLEFT", favLbl, "BOTTOMLEFT", 0, -12)
+	local favSummary = favorGroup:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	favSummary:SetPoint("TOPLEFT", favLbl, "BOTTOMLEFT", 0, -10)
 	favSummary:SetPoint("RIGHT", favorGroup, "RIGHT", 0, 0)
 	favSummary:SetJustifyH("LEFT")
-	favSummary:SetWordWrap(true)
+	favSummary:SetWordWrap(false)
 	f.FavorSummary = favSummary
+
+	local favorCardW = math.floor((WIN_W - 44) / 2)
+	f.FavorFastCard = CreateCard(favorGroup, favorCardW, "Fastest (Fewest Crates)", function()
+		selectedFavorKind = "fastest"
+		if FWC.db and FWC.db.planner then FWC.db.planner.favorPlanKind = "fastest" end
+		PlannerUI.Refresh()
+	end)
+	f.FavorFastCard:SetPoint("TOPLEFT", favSummary, "BOTTOMLEFT", 0, -8)
+
+	f.FavorCheapCard = CreateCard(favorGroup, favorCardW, "Cheapest", function()
+		selectedFavorKind = "cheapest"
+		if FWC.db and FWC.db.planner then FWC.db.planner.favorPlanKind = "cheapest" end
+		PlannerUI.Refresh()
+	end)
+	f.FavorCheapCard:SetPoint("LEFT", f.FavorFastCard, "RIGHT", 6, 0)
 
 	-- === TAB 4 (Completed Quests Picker) Controls ===
 	local questGroup = CreateFrame("Frame", nil, inset)
@@ -767,6 +794,7 @@ end
 function PlannerUI.Refresh()
 	if not frame or not frame:IsShown() then return end
 	if FWC.db and FWC.db.planner.planKind then selectedPlanKind = FWC.db.planner.planKind end
+	if FWC.db and FWC.db.planner.favorPlanKind then selectedFavorKind = FWC.db.planner.favorPlanKind end
 
 	local tabIdx = (activeTab == "rep" and 1) or (activeTab == "favor" and 2) or (activeTab == "zones" and 3) or 4
 	if PanelTemplates_SetTab then PanelTemplates_SetTab(frame, tabIdx) end
@@ -776,7 +804,7 @@ function PlannerUI.Refresh()
 	frame.FavorGroup:SetShown(activeTab == "favor")
 	frame.QuestGroup:SetShown(activeTab == "quests")
 
-	local topOffset = (activeTab == "rep" and -192) or (activeTab == "favor" and -88) or (activeTab == "quests" and -46) or -8
+	local topOffset = (activeTab == "rep" and -192) or (activeTab == "favor" and -148) or (activeTab == "quests" and -46) or -8
 	if frame.ScrollBox then
 		frame.ScrollBox:ClearAllPoints()
 		frame.ScrollBox:SetPoint("TOPLEFT", frame.Inset or frame, "TOPLEFT", 4, topOffset)
@@ -924,24 +952,68 @@ function PlannerUI.Refresh()
 		end
 
 	elseif activeTab == "favor" then
-		local owned = FWC.FavorOwned()
-		frame.HeaderInfo:SetText(owned and string.format("You currently have %s %s.", FWC.FormatNumber(owned), FWC.FavorName()) or FWC.FavorName())
-		local wanted = (FWC.db and FWC.db.planner.favorWanted) or 100
+		local res = FWC.Valuation.PlanFavorGoal()
+		local cheap = res.cheapest or res.plan
+		local fast = res.fastest
+		frame.HeaderInfo:SetText(string.format("Current: |cff40ff40%s|r %s · Unfilled bag crates: %d\nSynced with the Auction House Crates tab goal.",
+			FWC.FormatNumber(res.owned), FWC.FavorName(), res.bagCratesTotal))
 		if not frame.FavorBox:HasFocus() then
-			frame.FavorBox:SetText(tostring(wanted))
+			frame.FavorBox:SetText(res.goal > 0 and tostring(res.goal) or "")
 		end
-		local plan = FWC.Valuation.PlanFavor(FWC.Prices(), wanted)
-		if wanted <= 0 then
-			frame.FavorSummary:SetText("Enter how much Merchant's Favor you want above.")
-		elseif plan.achieved <= 0 then
+
+		local function StyleFavorCard(card, selected, badge, statsText)
+			if selected then
+				card:SetBackdropColor(0.12, 0.24, 0.20, 0.95)
+				card:SetBackdropBorderColor(0.25, 0.9, 0.6, 1)
+			else
+				card:SetBackdropColor(0.10, 0.10, 0.12, 0.9)
+				card:SetBackdropBorderColor(0.35, 0.35, 0.4, 1)
+			end
+			if card.Badge then card.Badge:SetText(badge or "") end
+			card.Stats:SetText(statsText)
+		end
+
+		local function FavorCardStats(p)
+			if res.goal <= 0 then
+				return "|cffaaaaaaEnter a goal above.|r"
+			elseif res.need <= 0 then
+				return "|cff40ff40Goal reached.|r"
+			elseif not p or p.achieved <= 0 then
+				return "|cffaaaaaaNo crate prices yet.\nScan Crates at AH.|r"
+			end
+			local bd = {}
+			if (p.bagCount or 0) > 0 then bd[#bd + 1] = p.bagCount .. "b" end
+			if (p.buyCount or 0) > 0 then bd[#bd + 1] = p.buyCount .. "a" end
+			local bdStr = (#bd > 0) and (" (" .. table.concat(bd, "+") .. ")") or ""
+			local incStr = (not p.complete) and " |cffffaa44(Part)|r" or ""
+			return string.format("%d crate%s%s · +%s Fav%s\n%s%s",
+				p.crateCount, p.crateCount == 1 and "" or "s", bdStr,
+				FWC.FormatNumber(p.achieved), incStr,
+				p.estimate and "~" or "", FWC.FormatMoney(p.cost))
+		end
+
+		local bothSame = cheap and fast and cheap.achieved > 0 and fast.achieved > 0
+			and cheap.crateCount == fast.crateCount and cheap.cost == fast.cost
+		local fastBadge = (res.need > 0 and fast and fast.achieved > 0) and (bothSame and "|cff40ff40[Best]|r" or "|cff66ddff[Fastest]|r") or ""
+		local cheapBadge = (res.need > 0 and cheap and cheap.achieved > 0) and (bothSame and "|cff40ff40[Best]|r" or "|cff40ff40[Cheapest]|r") or ""
+
+		StyleFavorCard(frame.FavorFastCard, selectedFavorKind == "fastest", fastBadge, FavorCardStats(fast))
+		StyleFavorCard(frame.FavorCheapCard, selectedFavorKind == "cheapest", cheapBadge, FavorCardStats(cheap))
+
+		local chosen = (selectedFavorKind == "fastest") and fast or cheap
+		if res.goal <= 0 then
+			frame.FavorSummary:SetText("Enter your target total Merchant's Favor above (e.g. 30, 60, 270).")
+		elseif res.need <= 0 then
+			frame.FavorSummary:SetText(string.format("|cff40ff40Goal reached!|r You have %s / %s %s.",
+				FWC.FormatNumber(res.owned), FWC.FormatNumber(res.goal), FWC.FavorName()))
+		elseif not chosen or chosen.achieved <= 0 then
 			frame.FavorSummary:SetText("|cffff8844No crate prices yet. Scan Crates at the Auction House.|r")
 		else
-			local prefix = plan.complete and "|cff40ff40" or "|cffffaa44Partial: "
-			frame.FavorSummary:SetText(string.format("%s%s / %s favor|r — Total: %s%s (click any crate at AH to buy)",
-				prefix, FWC.FormatNumber(plan.achieved), FWC.FormatNumber(wanted),
-				plan.estimate and "~" or "", FWC.FormatMoney(plan.cost)))
+			local prefix = chosen.complete and "|cff40ff40" or "|cffffaa44Partial: "
+			frame.FavorSummary:SetText(string.format("Need %s more Favor · %s+%s achieved|r — Click any row at AH to buy",
+				FWC.FormatNumber(res.need), prefix, FWC.FormatNumber(chosen.achieved)))
 		end
-		for _, pick in ipairs(plan.picks) do
+		for _, pick in ipairs((chosen and chosen.picks) or {}) do
 			rows[#rows + 1] = { mode = "favorPick", pick = pick }
 		end
 
@@ -976,6 +1048,15 @@ function PlannerUI.OpenWithPlan(planKind)
 	if planKind == "fastest" or planKind == "cheapest" or planKind == "receipts" then
 		selectedPlanKind = planKind
 		if FWC.db and FWC.db.planner then FWC.db.planner.planKind = planKind end
+	end
+	PlannerUI.Show()
+end
+
+function PlannerUI.OpenFavorTab(kind)
+	activeTab = "favor"
+	if kind == "fastest" or kind == "cheapest" then
+		selectedFavorKind = kind
+		if FWC.db and FWC.db.planner then FWC.db.planner.favorPlanKind = kind end
 	end
 	PlannerUI.Show()
 end
