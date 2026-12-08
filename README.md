@@ -1,4 +1,4 @@
-# Forever Writs and Crates (`v1.4.2`)
+# Forever Writs and Crates (`v1.5.0`)
 
 A World of Warcraft: Forever addon for **Waylaid Crates** and **Craftsman's Writs** (Azeroth Commerce Authority / Durotar Supply and Logistics).
 
@@ -26,6 +26,7 @@ A World of Warcraft: Forever addon for **Waylaid Crates** and **Craftsman's Writ
 | Command | Description |
 |---|---|
 | `/fwc` | Open or close the Planner & Calculator |
+| `/fwc favor [amount]` | Set or view your Merchant's Favor goal |
 | `/fwc route` | Create a turn-in route for writs in your bags (plus selected completed quests) |
 | `/fwc guide` | Toggle the Route Guide window |
 | `/fwc panel` | Toggle the Auction House side panel |

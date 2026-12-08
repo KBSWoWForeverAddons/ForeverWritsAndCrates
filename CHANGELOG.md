@@ -1,5 +1,17 @@
 # Changelog
 
+## [v1.5.0] - 2026-12-07
+
+### Added
+- **Merchant's Favor Goals on the Auction House Crates Tab:** Swaps the top goal header to a per-character Merchant's Favor Goal input when on the **Crates** tab—subtracting your currently owned Favor, factoring in unfilled crates already in your bags (`0g` shell cost), and comparing **Cheapest** (lowest gold) vs. **Fastest** (fewest crates to buy, fill, and turn in).
+- **2-Card Favor Planner & `/fwc favor` Command:** Upgraded the Planner's **Favor** tab to sync with the AH Crates tab, featuring clickable **Fastest (Fewest Crates)** and **Cheapest** cards with `[Bag]` / `[Buy]` click-to-buy shopping lists, plus `/fwc favor [amount]` (or `/fwc favor clear`).
+
+### Changed
+- Clicking **Scan** on the Auction House **Crates** tab (`Show: All`) now scans only Waylaid Crates and their fill materials for faster Favor price checks (while **Writs** still scans both Writs and Crates, and **Show: Bags** scans only bag crates).
+
+### Fixed
+- **Prevented unbounded memory growth and AH scan stutter:** Stopped item tooltips from caching unrelated non-writ/crate items in the permanent item cache, capped the travel-graph distance cache to prevent long-session memory growth, cached static crate offer tables, and skipped redundant goal re-planning and ScrollBox rebuilds while an AH scan is actively running.
+
 ## [v1.4.2] - 2026-12-07
 
 ### Fixed
