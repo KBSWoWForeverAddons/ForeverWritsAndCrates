@@ -1,5 +1,10 @@
 # Changelog
 
+## [v1.6.1] - 2026-12-09
+
+### Changed
+- **Upfront AH Cost & Clearer Net Profit Display:** Planner cards, route stops, writ tooltips, and the Auction House recommendation banner now show your upfront Auction House spend (`Buy ...` / `Upfront ...`) alongside net cost or `+<amount> profit` in green when quest gold rewards exceed AH cost.
+
 ## [v1.6.0] - 2026-12-09
 
 ### Added
