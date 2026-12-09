@@ -46,7 +46,7 @@ local function NetWritCost(book, writ)
 		end
 	end
 	local goldReward = FWC.Writs.GoldReward(writ) or 0
-	return cost - goldReward, haveWrit
+	return cost - goldReward, haveWrit, cost, goldReward
 end
 
 --------------------------------------------------------------------------------
@@ -585,13 +585,15 @@ function Planner.PlanOwnedWrits()
 		else
 			local pos = FWC.Travel.Point(loc.map, loc.x or 50, loc.y or 50)
 			if pos then
-				local netCost = NetWritCost(book, w) or 0
+				local netCost, _, upfrontCost, goldReward = NetWritCost(book, w)
 				stops[#stops + 1] = {
 					writ = w,
 					loc = loc,
 					pos = pos,
 					rep = FWC.Writs.Rep(w) or 0,
-					cost = netCost,
+					cost = netCost or 0,
+					upfrontCost = upfrontCost or 0,
+					goldReward = goldReward or 0,
 					owned = true,
 					missingItems = MissingItemCount(w),
 				}
@@ -609,10 +611,12 @@ function Planner.PlanOwnedWrits()
 	end
 
 	local route = OptimizeOrder(startPt, stops)
-	local totalRep, totalCost = 0, 0
+	local totalRep, totalCost, totalUpfront, totalGold = 0, 0, 0, 0
 	for _, s in ipairs(route) do
 		totalRep = totalRep + (s.rep or 0)
 		totalCost = totalCost + (s.cost or 0)
+		totalUpfront = totalUpfront + (s.upfrontCost or 0)
+		totalGold = totalGold + (s.goldReward or 0)
 	end
 	local secs = TotalTravelSecs(startPt, route)
 	return {
@@ -621,6 +625,8 @@ function Planner.PlanOwnedWrits()
 		steps = Planner.BuildGuideSteps(startPt, route),
 		rep = totalRep,
 		cost = totalCost,
+		upfrontCost = totalUpfront,
+		goldReward = totalGold,
 		secs = secs,
 		writCount = writCount,
 		questCount = questCount,
@@ -737,6 +743,8 @@ local function CombineUnlockAndReceipts(book, unlockPlan, needRep, repToFriendly
 	rPlan.receiptOnlySecs = rPlan.secs
 	rPlan.receiptOnlyRep = rPlan.rep
 	rPlan.cost = (unlockPlan.cost or 0) + rPlan.cost
+	rPlan.upfrontCost = (unlockPlan.upfrontCost or unlockPlan.cost or 0) + (rPlan.receiptOnlyCost or 0)
+	rPlan.goldReward = unlockPlan.goldReward or 0
 	rPlan.secs = (unlockPlan.secs or 0) + rPlan.secs
 	rPlan.rep = (unlockPlan.rep or 0) + rPlan.rep
 	rPlan.complete = ((unlockPlan.rep or 0) >= repToFriendly) and rPlan.complete
@@ -852,11 +860,12 @@ function Planner.PlanForStanding(targetStanding)
 		local loc = FWC.Writs.Location(w)
 		if loc then
 			local pos = FWC.Travel.Point(loc.map, loc.x or 50, loc.y or 50)
-			local netCost = NetWritCost(book, w)
+			local netCost, _, upfrontCost, goldReward = NetWritCost(book, w)
 			if pos and netCost then
 				local stop = {
 					writ = w, loc = loc, pos = pos,
 					rep = FWC.Writs.Rep(w) or 0, cost = netCost,
+					upfrontCost = upfrontCost or 0, goldReward = goldReward or 0,
 					owned = true, missingItems = MissingItemCount(w),
 				}
 				ownedStops[#ownedStops + 1] = stop
@@ -873,11 +882,12 @@ function Planner.PlanForStanding(targetStanding)
 			local loc = FWC.Writs.Location(w)
 			if loc then
 				local pos = FWC.Travel.Point(loc.map, loc.x or 50, loc.y or 50)
-				local netCost = NetWritCost(book, w)
+				local netCost, _, upfrontCost, goldReward = NetWritCost(book, w)
 				if pos and netCost then
 					cands[#cands + 1] = {
 						writ = w, loc = loc, pos = pos,
 						rep = FWC.Writs.Rep(w) or 0, cost = netCost,
+						upfrontCost = upfrontCost or 0, goldReward = goldReward or 0,
 						owned = false, missingItems = MissingItemCount(w),
 					}
 				end
@@ -895,10 +905,12 @@ function Planner.PlanForStanding(targetStanding)
 		local writCount = #combined
 		for _, qs in ipairs(questStops) do combined[#combined + 1] = qs end
 		local ordered = OptimizeOrder(startPt, combined)
-		local rep, cost = 0, 0
+		local rep, cost, upfront, gold = 0, 0, 0, 0
 		for _, s in ipairs(ordered) do
 			rep = rep + (s.rep or 0)
 			cost = cost + (s.cost or 0)
+			upfront = upfront + (s.upfrontCost or 0)
+			gold = gold + (s.goldReward or 0)
 		end
 		local secs = TotalTravelSecs(startPt, ordered)
 		return {
@@ -908,6 +920,8 @@ function Planner.PlanForStanding(targetStanding)
 			steps = nil,
 			rep = rep,
 			cost = cost,
+			upfrontCost = upfront,
+			goldReward = gold,
 			secs = secs,
 			writCount = writCount,
 			questCount = #questStops,

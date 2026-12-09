@@ -1087,6 +1087,15 @@ function FWC.FormatMoney(copper)
 	return (neg and "-" or "") .. text
 end
 
+function FWC.FormatNetCost(copper)
+	copper = tonumber(copper)
+	if not copper then return "?" end
+	if copper < 0 then
+		return "|cff40ff40+" .. FWC.FormatMoney(math.abs(copper)) .. " profit|r"
+	end
+	return FWC.FormatMoney(copper)
+end
+
 function FWC.FormatNumber(n)
 	n = floor((tonumber(n) or 0) + 0.5)
 	local s = tostring(math.abs(n))

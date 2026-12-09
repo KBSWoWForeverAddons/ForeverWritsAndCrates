@@ -290,14 +290,16 @@ local function InitRow(btn, row)
 			local npc = (s.loc and s.loc.npcName) or ""
 			btn.Sub:SetText(needText .. "  |  " .. zone .. (npc ~= "" and (" (" .. npc .. ")") or ""))
 
-			if s.cost < 0 then
-				btn.RightTop:SetText("|cff40ff40" .. FWC.FormatMoney(s.cost) .. "|r")
-			elseif s.cost > 0 then
-				btn.RightTop:SetText(FWC.FormatMoney(s.cost))
-			else
+			if (s.upfrontCost or 0) == 0 and (s.cost or 0) == 0 then
 				btn.RightTop:SetText("|cff40ff40Ready|r")
+			else
+				btn.RightTop:SetText(FWC.FormatNetCost(s.cost))
 			end
-			btn.RightSub:SetText("+" .. s.rep .. " rep")
+			if (s.upfrontCost or 0) > 0 then
+				btn.RightSub:SetText(string.format("Buy %s · +%d rep", FWC.FormatMoney(s.upfrontCost), s.rep))
+			else
+				btn.RightSub:SetText("+" .. s.rep .. " rep")
+			end
 		end
 
 	elseif row.mode == "favorPick" then
@@ -355,8 +357,7 @@ local function InitRow(btn, row)
 		if loc and loc.npcName then parts[#parts + 1] = loc.npcName end
 		btn.Sub:SetText(table.concat(parts, " · "))
 		if e.total then
-			local money = FWC.FormatMoney(e.total)
-			btn.RightTop:SetText(e.total < 0 and ("|cff40ff40" .. money .. "|r") or money)
+			btn.RightTop:SetText(FWC.FormatNetCost(e.total))
 		else
 			btn.RightTop:SetText("-")
 		end
@@ -456,9 +457,9 @@ end
 --------------------------------------------------------------------------------
 -- Frame Construction
 --------------------------------------------------------------------------------
-local function CreateCard(parent, width, titleText, onClick)
+local function CreateCard(parent, width, titleText, onClick, height)
 	local card = CreateFrame("Button", nil, parent, "BackdropTemplate")
-	card:SetSize(width, 68)
+	card:SetSize(width, height or 68)
 	card:SetBackdrop({
 		bgFile = "Interface\\BUTTONS\\WHITE8X8",
 		edgeFile = "Interface\\BUTTONS\\WHITE8X8",
@@ -540,7 +541,7 @@ local function EnsureFrame()
 	local repGroup = CreateFrame("Frame", nil, inset)
 	repGroup:SetPoint("TOPLEFT", inset, "TOPLEFT", 8, -8)
 	repGroup:SetPoint("TOPRIGHT", inset, "TOPRIGHT", -8, -8)
-	repGroup:SetHeight(178)
+	repGroup:SetHeight(188)
 	f.RepGroup = repGroup
 
 	local goalLabel = repGroup:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
@@ -574,26 +575,62 @@ local function EnsureFrame()
 
 	-- Three plan cards: Fastest Writs vs Cheapest Writs vs Forged Receipts
 	local cardW = math.floor((WIN_W - 50) / 3)
+	local function AttachPlanCardTooltip(card, getPlan, label)
+		card:SetScript("OnEnter", function(self)
+			if not GameTooltip then return end
+			local plan = getPlan()
+			if not plan then return end
+			local tip = GameTooltip
+			tip:SetOwner(self, "ANCHOR_TOP")
+			tip:AddLine(label, 1, 0.82, 0)
+			if plan.locked then
+				tip:AddLine(string.format("Requires Friendly (%s rep needed)", FWC.FormatNumber(plan.repToFriendly or 0)), 0.8, 0.8, 0.8)
+			elseif (plan.rep or 0) > 0 then
+				if plan.writCount then
+					tip:AddLine(string.format("Writs: %d · +%s rep · ~%s",
+						plan.writCount or 0, FWC.FormatNumber(plan.rep or 0), FWC.FormatTime(plan.secs or 0)), 0.9, 0.9, 0.9)
+				else
+					tip:AddLine(string.format("Receipts: %d · +%s rep · ~%s",
+						plan.receiptsNeeded or 0, FWC.FormatNumber(plan.rep or 0), FWC.FormatTime(plan.secs or 0)), 0.9, 0.9, 0.9)
+				end
+				if (plan.upfrontCost or 0) > 0 then
+					tip:AddLine("Upfront AH spend: " .. FWC.FormatMoney(plan.upfrontCost), 1, 1, 1)
+				end
+				if (plan.goldReward or 0) > 0 then
+					tip:AddLine("Quest gold rewards: up to " .. FWC.FormatMoney(plan.goldReward), 1, 0.82, 0)
+				end
+				tip:AddLine("Net result: " .. FWC.FormatNetCost(plan.cost), 0.9, 0.9, 0.9)
+			else
+				tip:AddLine("Scan at the Auction House to price this plan.", 0.7, 0.7, 0.7)
+			end
+			tip:Show()
+		end)
+		card:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+	end
+
 	f.FastCard = CreateCard(repGroup, cardW, "Fastest Writs", function()
 		selectedPlanKind = "fastest"
 		if FWC.db then FWC.db.planner.planKind = "fastest" end
 		PlannerUI.Refresh()
-	end)
+	end, 78)
 	f.FastCard:SetPoint("TOPLEFT", gapLine, "BOTTOMLEFT", 0, -8)
+	AttachPlanCardTooltip(f.FastCard, function() return lastRepResult and lastRepResult.fastest end, "Fastest Writs")
 
 	f.CheapCard = CreateCard(repGroup, cardW, "Cheapest Writs", function()
 		selectedPlanKind = "cheapest"
 		if FWC.db then FWC.db.planner.planKind = "cheapest" end
 		PlannerUI.Refresh()
-	end)
+	end, 78)
 	f.CheapCard:SetPoint("LEFT", f.FastCard, "RIGHT", 6, 0)
+	AttachPlanCardTooltip(f.CheapCard, function() return lastRepResult and lastRepResult.cheapest end, "Cheapest Writs")
 
 	f.ReceiptCard = CreateCard(repGroup, cardW, "Forged Receipts", function()
 		selectedPlanKind = "receipts"
 		if FWC.db then FWC.db.planner.planKind = "receipts" end
 		PlannerUI.Refresh()
-	end)
+	end, 78)
 	f.ReceiptCard:SetPoint("LEFT", f.CheapCard, "RIGHT", 6, 0)
+	AttachPlanCardTooltip(f.ReceiptCard, function() return lastRepResult and lastRepResult.receipts end, "Forged Receipts")
 
 	-- Action buttons under cards
 	local startBtn = CreateFrame("Button", nil, repGroup, "UIPanelButtonTemplate")
@@ -824,7 +861,7 @@ function PlannerUI.Refresh()
 	frame.FavorGroup:SetShown(activeTab == "favor")
 	frame.QuestGroup:SetShown(activeTab == "quests")
 
-	local topOffset = (activeTab == "rep" and -192) or (activeTab == "favor" and -148) or (activeTab == "quests" and -46) or -8
+	local topOffset = (activeTab == "rep" and -202) or (activeTab == "favor" and -148) or (activeTab == "quests" and -46) or -8
 	if frame.ScrollBox then
 		frame.ScrollBox:ClearAllPoints()
 		frame.ScrollBox:SetPoint("TOPLEFT", frame.Inset or frame, "TOPLEFT", 4, topOffset)
@@ -905,10 +942,11 @@ function PlannerUI.Refresh()
 			end
 			local qStr = (plan.questCount and plan.questCount > 0) and string.format("+%dq", plan.questCount) or ""
 			local incStr = (not plan.complete and res.needRep > 0) and " |cffffaa44(Part)|r" or ""
-			local costStr = plan.cost < 0 and ("|cff40ff40" .. FWC.FormatMoney(plan.cost) .. "|r") or FWC.FormatMoney(plan.cost)
-			return string.format("%dw%s · +%s rep%s\n~%s · %s",
+			local buyStr = FWC.FormatMoney(plan.upfrontCost or 0)
+			local netStr = FWC.FormatNetCost(plan.cost)
+			return string.format("%dw%s · +%s rep%s\n~%s · Buy %s\nNet: %s",
 				plan.writCount or #plan.route, qStr, FWC.FormatNumber(plan.rep), incStr,
-				FWC.FormatTime(plan.secs), costStr)
+				FWC.FormatTime(plan.secs), buyStr, netStr)
 		end
 
 		local function ReceiptStats(rp)

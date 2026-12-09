@@ -122,14 +122,16 @@ function Panel.AddWritTooltipLines(tip, row)
 		tip:AddLine(string.format("Est. travel time: ~%s (all flights & boats assumed)", FWC.FormatTime(row.travelSecs)), 0.4, 0.9, 1)
 	end
 	if row.perHundred then
-		local cr, cg, cb = 1, 0.82, 0
-		if row.perHundred <= 0 then cr, cg, cb = 0.25, 1, 0.5 end
-		tip:AddLine(string.format("Net cost per 100 rep: %s%s", row.estimate and "~" or "", FWC.FormatMoney(row.perHundred)), cr, cg, cb)
+		if row.perHundred < 0 then
+			tip:AddLine(string.format("Net profit per 100 rep: %s+%s", row.estimate and "~" or "", FWC.FormatMoney(math.abs(row.perHundred))), 0.25, 1, 0.5)
+		else
+			tip:AddLine(string.format("Net cost per 100 rep: %s%s", row.estimate and "~" or "", FWC.FormatMoney(row.perHundred)), 1, 0.82, 0)
+		end
 	end
 	if row.total then
 		if row.goldReward and row.goldReward > 0 then
-			tip:AddLine(string.format("Net %s = writ %s + items %s - %s reward",
-				FWC.FormatMoney(row.total), QuoteShort(row.writQuote), QuoteShort(row.fill), FWC.FormatMoney(row.goldReward)), 0.9, 0.9, 0.9, true)
+			tip:AddLine(string.format("Upfront %s (writ %s + items %s) -> Net %s",
+				FWC.FormatMoney(row.grossTotal), QuoteShort(row.writQuote), QuoteShort(row.fill), FWC.FormatNetCost(row.total)), 0.9, 0.9, 0.9, true)
 		else
 			tip:AddLine(string.format("Total %s = writ %s + items %s",
 				FWC.FormatMoney(row.total), QuoteShort(row.writQuote), QuoteShort(row.fill)), 0.9, 0.9, 0.9, true)
@@ -801,16 +803,18 @@ local function EnsurePanel()
 		else
 			tip:AddLine(" ")
 			if res.cheapest then
-				tip:AddLine(string.format("Cheapest Writs: %s (%d writs, +%s rep, ~%s)%s",
-					FWC.FormatMoney(res.cheapest.cost), res.cheapest.writCount or 0,
+				local upfrontStr = res.cheapest.upfrontCost and (", upfront " .. FWC.FormatMoney(res.cheapest.upfrontCost)) or ""
+				tip:AddLine(string.format("Cheapest Writs: %s (%d writs, +%s rep, ~%s%s)%s",
+					FWC.FormatNetCost(res.cheapest.cost), res.cheapest.writCount or 0,
 					FWC.FormatNumber(res.cheapest.rep), FWC.FormatTime(res.cheapest.secs),
-					res.cheapest.complete and "" or " [Incomplete]"), 1, 0.85, 0.3, true)
+					upfrontStr, res.cheapest.complete and "" or " [Incomplete]"), 1, 0.85, 0.3, true)
 			end
 			if res.fastest then
-				tip:AddLine(string.format("Fastest Writs: ~%s (%d writs, +%s rep, %s)%s",
+				local upfrontStr = res.fastest.upfrontCost and (", upfront " .. FWC.FormatMoney(res.fastest.upfrontCost)) or ""
+				tip:AddLine(string.format("Fastest Writs: ~%s (%d writs, +%s rep, %s%s)%s",
 					FWC.FormatTime(res.fastest.secs), res.fastest.writCount or 0,
-					FWC.FormatNumber(res.fastest.rep), FWC.FormatMoney(res.fastest.cost),
-					res.fastest.complete and "" or " [Incomplete]"), 0.4, 0.9, 1, true)
+					FWC.FormatNumber(res.fastest.rep), FWC.FormatNetCost(res.fastest.cost),
+					upfrontStr, res.fastest.complete and "" or " [Incomplete]"), 0.4, 0.9, 1, true)
 			end
 			local rp = res.receipts
 			if rp and rp.locked then
@@ -1091,7 +1095,7 @@ local function RefreshGoalHeader(f, isScanning)
 		f.RecBox.Line1:SetText("|cffff8844Cheapest:|r No priced options yet — click Scan")
 	elseif bc.lockedReceipts then
 		f.RecBox.Line1:SetText(string.format("|cff40ff40Cheapest:|r |cffffffffWrits|r %s%s |cffaaaaaa(Receipts at Friendly)|r",
-			FWC.FormatMoney(bc.plan.cost), bc.partial and " (Partial)" or ""))
+			FWC.FormatNetCost(bc.plan.cost), bc.partial and " (Partial)" or ""))
 	else
 		local note = ""
 		if bc.partial then
@@ -1102,7 +1106,7 @@ local function RefreshGoalHeader(f, isScanning)
 			note = (bc.method == "receipts") and " (Writs incomplete)" or " (Receipts incomplete)"
 		end
 		f.RecBox.Line1:SetText(string.format("|cff40ff40Cheapest:|r |cffffffff%s|r %s%s",
-			MethodLabel(bc.method), FWC.FormatMoney(bc.plan.cost), note))
+			MethodLabel(bc.method), FWC.FormatNetCost(bc.plan.cost), note))
 	end
 
 	local bf = res.bestFastest
@@ -1110,7 +1114,7 @@ local function RefreshGoalHeader(f, isScanning)
 		f.RecBox.Line2:SetText("|cffaaaaaaFastest:|r Scan Writs & Crates to compare travel time")
 	elseif bf.lockedReceipts then
 		f.RecBox.Line2:SetText(string.format("|cff66ddffFastest:|r |cffffffffWrits|r ~%s (%s)",
-			FWC.FormatTime(bf.plan.secs), FWC.FormatMoney(bf.plan.cost)))
+			FWC.FormatTime(bf.plan.secs), FWC.FormatNetCost(bf.plan.cost)))
 	else
 		local note = ""
 		if bf.partial then
@@ -1119,7 +1123,7 @@ local function RefreshGoalHeader(f, isScanning)
 			note = string.format(" (%s faster)", FWC.FormatTime(bf.timeSaved))
 		end
 		f.RecBox.Line2:SetText(string.format("|cff66ddffFastest:|r |cffffffff%s|r ~%s (%s)%s",
-			MethodLabel(bf.method), FWC.FormatTime(bf.plan.secs), FWC.FormatMoney(bf.plan.cost), note))
+			MethodLabel(bf.method), FWC.FormatTime(bf.plan.secs), FWC.FormatNetCost(bf.plan.cost), note))
 	end
 
 	local focus = (WritSortMode() == "cheapest") and bc or bf
@@ -1145,8 +1149,8 @@ local function RefreshGoalHeader(f, isScanning)
 		f.RecBox.Line3:SetText("|cffccccccPlan:|r " .. table.concat(parts, " · ") .. " |cff66bbff(Click)|r")
 	elseif focus and focus.method == "writs" and focus.plan then
 		local wp = focus.plan
-		f.RecBox.Line3:SetText(string.format("|cffccccccPlan:|r %d writ(s) (+%s rep) · ~%s |cff66bbff(Click)|r",
-			wp.writCount or #wp.route, FWC.FormatNumber(wp.rep), FWC.FormatTime(wp.secs)))
+		f.RecBox.Line3:SetText(string.format("|cffccccccPlan:|r %d writ(s) (+%s rep) · Upfront %s |cff66bbff(Click)|r",
+			wp.writCount or #wp.route, FWC.FormatNumber(wp.rep), FWC.FormatMoney(wp.upfrontCost or 0)))
 	else
 		f.RecBox.Line3:SetText("|cff66bbffClick to open Planner|r")
 	end
