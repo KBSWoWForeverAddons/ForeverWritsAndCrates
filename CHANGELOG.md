@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.6.0] - 2026-12-09
+
+### Added
+- **Writ Gold Rewards in Tooltips & Cost Calculations:** Displays gold rewards (up to `1g` for Journeyman, `2g 50s` for Expert, `6g` for Artisan) in writ tooltips and subtracts them from writ cost, cost per 100 rep, and route planner totals (highlighting profitable net-negative costs in green).
+- **Tier Level Requirement Filtering:** Automatically excludes Expert writs below level 20 and Artisan writs below level 35 from route planning, flags them with `[Lvl 20]` / `[Lvl 35]` tags in the AH panel and By Zone browser, and updates automatically on level-up.
+
+### Changed
+- **Updated Craftsman's Writ Reputation Values:** Updated all 150 writs to the new WoW: Forever reputation rewards — **175 rep** (Journeyman), **225 rep** (Expert), and **300 rep** (Artisan).
+- **One-Time Writ Completion Tracking:** Converted writ completion tracking from daily resets to permanent one-time quest completion per character, updated tooltips/skip messages, and switched Route Guide writ turn-in icons from daily blue to standard quest icons.
+
 ## [v1.5.0] - 2026-12-07
 
 ### Added

@@ -1,4 +1,4 @@
-# Forever Writs and Crates (`v1.5.0`)
+# Forever Writs and Crates (`v1.6.0`)
 
 A World of Warcraft: Forever addon for **Waylaid Crates** and **Craftsman's Writs** (Azeroth Commerce Authority / Durotar Supply and Logistics).
 
@@ -11,7 +11,7 @@ A World of Warcraft: Forever addon for **Waylaid Crates** and **Craftsman's Writ
   - Built-in quick & exact AH scanner plus seamless **Auctionator** price integration.
 - **Auto-Populated Reputation Goal & Unified Planner (`/fwc`)**
   - Automatically detects your current supply faction standing and sets the **next standing** as your goal (e.g., Friendly → Honored) with no manual number entry.
-  - Compares **Fastest Route** vs. **Cheapest Plan** side-by-side (supporting 1 of each unique writ per day, stacking multiple different writs at the same NPC, and counting writs/items already in your bags).
+  - Compares **Fastest Route** vs. **Cheapest Plan** side-by-side (tracking one-time writ completion, stacking multiple different writs at the same NPC, and counting writs/items already in your bags).
   - Includes **Merchant's Favor** crate calculator, **By Zone** writ browser, and a **Quests** tab to selectively include open-world completed quest turn-ins (Dungeon & Raid quests excluded by default).
 - **Zero-Setup Travel Routing & Guided Turn-in Arrow**
   - Assumes **all faction flight paths, boats, and zeppelins** are available out of the box—no visiting flight masters first.
