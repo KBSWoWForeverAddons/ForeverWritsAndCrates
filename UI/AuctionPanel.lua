@@ -100,9 +100,19 @@ function Panel.AddWritTooltipLines(tip, row)
 	if FWC.Writs.IsAccepted(row.writ) then
 		tip:AddLine("Quest accepted (in your quest log)", 1, 0.82, 0)
 	end
-	if FWC.Writs.IsTurnedInToday(row.writ) then
-		local sec = FWC.Writs.SecondsUntilReset()
-		tip:AddLine(sec and ("Already turned in today (resets in " .. FWC.FormatSpan(sec) .. ")") or "Already turned in today", 1, 0.25, 0.25)
+	if FWC.Writs.IsCompleted(row.writ) then
+		tip:AddLine("Already completed (one-time quest)", 1, 0.25, 0.25)
+	end
+	local minLvl = FWC.Writs.MinLevel(row.writ)
+	if minLvl > 1 then
+		if FWC.Writs.MeetsLevel(row.writ) then
+			tip:AddLine(string.format("Requires level %d", minLvl), 0.7, 0.7, 0.7)
+		else
+			tip:AddLine(string.format("Requires level %d (you are level %d)", minLvl, FWC.Writs.PlayerLevel()), 1, 0.25, 0.25)
+		end
+	end
+	if row.goldReward and row.goldReward > 0 then
+		tip:AddLine("Gold reward: up to " .. FWC.FormatMoney(row.goldReward), 1, 0.82, 0)
 	end
 	if row.bagHopSecs then
 		local nearName = row.bagHopAnchor and row.bagHopAnchor.loc and row.bagHopAnchor.loc.zoneName or "bag writ"
@@ -112,11 +122,18 @@ function Panel.AddWritTooltipLines(tip, row)
 		tip:AddLine(string.format("Est. travel time: ~%s (all flights & boats assumed)", FWC.FormatTime(row.travelSecs)), 0.4, 0.9, 1)
 	end
 	if row.perHundred then
-		tip:AddLine(string.format("Cost per 100 rep: %s%s", row.estimate and "~" or "", FWC.FormatMoney(row.perHundred)), 1, 0.82, 0)
+		local cr, cg, cb = 1, 0.82, 0
+		if row.perHundred <= 0 then cr, cg, cb = 0.25, 1, 0.5 end
+		tip:AddLine(string.format("Net cost per 100 rep: %s%s", row.estimate and "~" or "", FWC.FormatMoney(row.perHundred)), cr, cg, cb)
 	end
 	if row.total then
-		tip:AddLine(string.format("Total %s = writ %s + items %s",
-			FWC.FormatMoney(row.total), QuoteShort(row.writQuote), QuoteShort(row.fill)), 0.9, 0.9, 0.9, true)
+		if row.goldReward and row.goldReward > 0 then
+			tip:AddLine(string.format("Net %s = writ %s + items %s - %s reward",
+				FWC.FormatMoney(row.total), QuoteShort(row.writQuote), QuoteShort(row.fill), FWC.FormatMoney(row.goldReward)), 0.9, 0.9, 0.9, true)
+		else
+			tip:AddLine(string.format("Total %s = writ %s + items %s",
+				FWC.FormatMoney(row.total), QuoteShort(row.writQuote), QuoteShort(row.fill)), 0.9, 0.9, 0.9, true)
+		end
 	end
 	tip:AddLine("Required items:", 1, 0.82, 0)
 	for _, q in ipairs(row.needs or {}) do
@@ -180,15 +197,15 @@ local function BuildRows()
 	local receipt = FWC.Valuation.EvaluateReceipt(book, FWC.Crates())
 	rows[#rows + 1] = receipt
 
-	local function CanBuyToday(r)
+	local function CanDoWrit(r)
 		return (r.kind == "writ") and (r.score ~= nil)
-			and not r.isOwnedWrit and not FWC.Writs.IsTurnedInToday(r.writ)
+			and not r.isOwnedWrit and not FWC.Writs.IsCompleted(r.writ) and FWC.Writs.MeetsLevel(r.writ)
 	end
 
 	if mode == "nearbags" and lastBagAnchorCount > 0 then
 		table.sort(rows, function(a, b)
-			local aBuy = CanBuyToday(a) and (a.bagHopSecs ~= nil)
-			local bBuy = CanBuyToday(b) and (b.bagHopSecs ~= nil)
+			local aBuy = CanDoWrit(a) and (a.bagHopSecs ~= nil)
+			local bBuy = CanDoWrit(b) and (b.bagHopSecs ~= nil)
 			if aBuy ~= bBuy then return aBuy end
 			if aBuy and bBuy then
 				if math.abs(a.bagHopSecs - b.bagHopSecs) > 10 then
@@ -203,12 +220,12 @@ local function BuildRows()
 		end)
 	elseif mode == "fastest" or (mode == "nearbags" and lastBagAnchorCount == 0) then
 		table.sort(rows, function(a, b)
-			local aAvail = CanBuyToday(a) and (a.travelSecs ~= nil)
-			local bAvail = CanBuyToday(b) and (b.travelSecs ~= nil)
+			local aAvail = CanDoWrit(a) and (a.travelSecs ~= nil)
+			local bAvail = CanDoWrit(b) and (b.travelSecs ~= nil)
 			if aAvail ~= bAvail then return aAvail end
 			if aAvail and bAvail then
-				local ea = a.travelSecs / math.max(1, (a.rep or 75) / 100)
-				local eb = b.travelSecs / math.max(1, (b.rep or 75) / 100)
+				local ea = a.travelSecs / math.max(1, (a.rep or 175) / 100)
+				local eb = b.travelSecs / math.max(1, (b.rep or 175) / 100)
 				if math.abs(ea - eb) > 5 then return ea < eb end
 				return (a.score or math.huge) < (b.score or math.huge)
 			end
@@ -219,8 +236,8 @@ local function BuildRows()
 		end)
 	else
 		table.sort(rows, function(a, b)
-			local aAvail = (a.kind == "receipt" and a.score ~= nil) or CanBuyToday(a)
-			local bAvail = (b.kind == "receipt" and b.score ~= nil) or CanBuyToday(b)
+			local aAvail = (a.kind == "receipt" and a.score ~= nil) or CanDoWrit(a)
+			local bAvail = (b.kind == "receipt" and b.score ~= nil) or CanDoWrit(b)
 			if aAvail ~= bAvail then return aAvail end
 			local sa = a.score or a.fillScore or math.huge
 			local sb = b.score or b.fillScore or math.huge
@@ -337,23 +354,32 @@ local function InitRow(btn, row)
 	local r, g, b = FWC.QualityColor(row.quality)
 
 	if row.kind == "writ" then
-		local turnedIn = FWC.Writs.IsTurnedInToday(row.writ)
+		local completed = FWC.Writs.IsCompleted(row.writ)
+		local meetsLvl = FWC.Writs.MeetsLevel(row.writ)
 		if FWC.Writs.IsAccepted(row.writ) or row.isOwnedWrit then
 			r, g, b = unpack(COLOR_ACCEPTED)
-		elseif turnedIn then
+		elseif completed then
 			r, g, b = unpack(COLOR_TURNED_IN)
+		elseif not meetsLvl then
+			r, g, b = 0.75, 0.35, 0.35
 		end
 		btn.Icon:SetTexture(info.icon or FWC.WRIT_ICON)
 		local namePrefix = ""
 		if row.isOwnedWrit then
 			namePrefix = "|cff40ff40[In Bag]|r "
-		elseif turnedIn then
+		elseif completed then
 			namePrefix = "|cff888888[Done]|r "
+		elseif not meetsLvl then
+			namePrefix = string.format("|cffff4444[Lvl %d]|r ", FWC.Writs.MinLevel(row.writ))
 		end
 		btn.Name:SetText(namePrefix .. (info.name or ("#" .. row.id)))
 		btn.Name:SetTextColor(r, g, b)
 
-		local priceStr = row.perHundred and ((row.estimate and "~" or "") .. FWC.FormatMoney(row.perHundred) .. "/100") or "-"
+		local priceStr = "-"
+		if row.perHundred then
+			local money = (row.estimate and "~" or "") .. FWC.FormatMoney(row.perHundred) .. "/100"
+			priceStr = (row.perHundred <= 0) and ("|cff40ff40" .. money .. "|r") or money
+		end
 		local timeStr
 		if row.bagHopSecs and WritSortMode() == "nearbags" and not row.isOwnedWrit then
 			timeStr = "|cff40ff80+" .. FWC.FormatTime(row.bagHopSecs) .. "|r  "
@@ -363,10 +389,16 @@ local function InitRow(btn, row)
 		btn.RightTop:SetText(timeStr .. priceStr)
 
 		if row.total then
-			btn.Line2:SetText(string.format("Total %s = writ %s + item %s",
-				FWC.FormatMoney(row.total), QuoteShort(row.writQuote), QuoteShort(row.fill)))
+			if row.goldReward and row.goldReward > 0 then
+				btn.Line2:SetText(string.format("Net %s = writ %s + item %s - %s",
+					FWC.FormatMoney(row.total), QuoteShort(row.writQuote), QuoteShort(row.fill), FWC.FormatMoney(row.goldReward)))
+			else
+				btn.Line2:SetText(string.format("Total %s = writ %s + item %s",
+					FWC.FormatMoney(row.total), QuoteShort(row.writQuote), QuoteShort(row.fill)))
+			end
 		else
-			btn.Line2:SetText(string.format("Writ %s, item %s", QuoteShort(row.writQuote), QuoteShort(row.fill)))
+			local rewardNote = (row.goldReward and row.goldReward > 0) and string.format(" (reward up to %s)", FWC.FormatMoney(row.goldReward)) or ""
+			btn.Line2:SetText(string.format("Writ %s, item %s%s", QuoteShort(row.writQuote), QuoteShort(row.fill), rewardNote))
 		end
 
 		local needParts = {}

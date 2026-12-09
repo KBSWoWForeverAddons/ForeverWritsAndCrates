@@ -45,7 +45,8 @@ local function NetWritCost(book, writ)
 			cost = cost + q.cost
 		end
 	end
-	return cost, haveWrit
+	local goldReward = FWC.Writs.GoldReward(writ) or 0
+	return cost - goldReward, haveWrit
 end
 
 --------------------------------------------------------------------------------
@@ -551,8 +552,10 @@ function Planner.PlanOwnedWrits()
 
 	for _, w in ipairs(FWC.WritsList()) do
 		if WritOwned(w) then
-			if FWC.Writs.IsTurnedInToday(w) then
-				skipped[#skipped + 1] = { writ = w, reason = "already turned in today (wait for daily reset)" }
+			if FWC.Writs.IsCompleted(w) then
+				skipped[#skipped + 1] = { writ = w, reason = "already completed (one-time quest)" }
+			elseif not FWC.Writs.MeetsLevel(w) then
+				skipped[#skipped + 1] = { writ = w, reason = string.format("requires level %d", FWC.Writs.MinLevel(w)) }
 			else
 				owned[#owned + 1] = w
 			end
@@ -649,7 +652,7 @@ local function BuildCheapestSet(cands, needRep)
 		local ndp, pk = {}, {}
 		for u = 0, U do ndp[u] = dp[u] end
 		local r = math.floor(c.rep / 25)
-		for u = 0, U do
+		for u = 0, U - 1 do
 			if dp[u] < INF then
 				local v = math.min(U, u + r)
 				if dp[u] + c.cost < ndp[v] then
@@ -812,6 +815,7 @@ function Planner.PlanForStanding(targetStanding)
 		tostring(FWC.priceVersion or 0),
 		tostring(FWC.bagVersion or 0),
 		tostring(FWC.stateVersion or 0),
+		tostring(FWC.Writs.PlayerLevel()),
 		tostring(targetStanding),
 		tostring(Planner.IncludeQuestsEnabled()),
 		tostring(startPt and startPt.map or 0),
@@ -834,11 +838,11 @@ function Planner.PlanForStanding(targetStanding)
 
 	local book = FWC.Prices()
 
-	-- Gather owned writs first (all unique writs not turned in today)
+	-- Gather owned writs first (all unique writs not yet completed and meeting level req)
 	local ownedStops, ownedRep, ownedCost = {}, 0, 0
 	local ownedRaw = {}
 	for _, w in ipairs(FWC.WritsList()) do
-		if WritOwned(w) and not FWC.Writs.IsTurnedInToday(w) then
+		if WritOwned(w) and not FWC.Writs.IsCompleted(w) and FWC.Writs.MeetsLevel(w) then
 			ownedRaw[#ownedRaw + 1] = w
 		end
 	end
@@ -862,10 +866,10 @@ function Planner.PlanForStanding(targetStanding)
 		end
 	end
 
-	-- Gather buyable candidates (not owned, not turned in today, known location, listed on AH)
+	-- Gather buyable candidates (not owned, not completed, meets level, known location, listed on AH)
 	local cands = {}
 	for _, w in ipairs(FWC.WritsList()) do
-		if not WritOwned(w) and not FWC.Writs.IsTurnedInToday(w) then
+		if not WritOwned(w) and not FWC.Writs.IsCompleted(w) and FWC.Writs.MeetsLevel(w) then
 			local loc = FWC.Writs.Location(w)
 			if loc then
 				local pos = FWC.Travel.Point(loc.map, loc.x or 50, loc.y or 50)
@@ -1003,7 +1007,7 @@ end
 function Planner.GetOwnedWritAnchors()
 	local anchors, ownedIDs, ownedCustomers = {}, {}, {}
 	for _, w in ipairs(FWC.WritsList()) do
-		if WritOwned(w) and not FWC.Writs.IsTurnedInToday(w) then
+		if WritOwned(w) and not FWC.Writs.IsCompleted(w) and FWC.Writs.MeetsLevel(w) then
 			ownedIDs[w.id] = true
 			local cKey = FWC.Writs.CustomerKey(w)
 			if cKey then ownedCustomers[cKey] = FWC.ItemName(w.id) end

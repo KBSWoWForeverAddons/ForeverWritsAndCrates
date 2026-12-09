@@ -19,7 +19,7 @@ A World of Warcraft: Forever addon for **Waylaid Crates** and **Craftsman's Writ
   - Includes approach waypoints for tricky mountain paths, tunnels, and cliff teleporters, plus an automatic **Check Mailbox** Step 1 reminder when you have uncollected AH purchases.
   - Integrates seamlessly with **TomTom** (hiding the built-in arrow when TomTom is installed so you only see one arrow) and Blizzard's native User Waypoint.
 - **Tooltips & Minimap Button**
-  - Enriches crate and writ tooltips with cost per favor / cost per 100 rep, travel time, fill options, and daily turn-in status.
+  - Enriches crate and writ tooltips with cost per favor / cost per 100 rep, travel time, fill options, one-time completion status, gold rewards, and level requirements.
 
 ## Slash Commands
 

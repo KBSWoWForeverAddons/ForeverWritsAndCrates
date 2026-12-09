@@ -28,7 +28,7 @@ local STEP_ICONS = {
 	approach    = "|TInterface\\MINIMAP\\TRACKING\\PoiArrow:0|t ",
 	hearth      = "|TInterface\\MINIMAP\\TRACKING\\Innkeeper:0|t ",
 	teleport    = "|TInterface\\Icons\\Spell_Arcane_TeleportMoonglade:0|t ",
-	turnin      = "|TInterface\\GossipFrame\\DailyActiveQuestIcon:0|t ",
+	turnin      = "|TInterface\\GossipFrame\\ActiveQuestIcon:0|t ",
 	questTurnin = "|TInterface\\GossipFrame\\ActiveQuestIcon:0|t ",
 }
 
@@ -94,7 +94,7 @@ local function IsStepDone(i)
 	if s.kind == "mail" then
 		if not (FWC.charDB and FWC.charDB.pendingMail) then done = true end
 	elseif (s.kind == "turnin" or s.kind == "questTurnin") and s.questID then
-		if FWC.Writs.IsTurnedInToday(s.questID) then
+		if FWC.Writs.IsCompleted(s.questID) then
 			done = true
 		elseif s.kind == "questTurnin" and C_QuestLog and C_QuestLog.IsOnQuest then
 			local ok, on = pcall(C_QuestLog.IsOnQuest, s.questID)

@@ -290,7 +290,13 @@ local function InitRow(btn, row)
 			local npc = (s.loc and s.loc.npcName) or ""
 			btn.Sub:SetText(needText .. "  |  " .. zone .. (npc ~= "" and (" (" .. npc .. ")") or ""))
 
-			btn.RightTop:SetText(s.cost > 0 and FWC.FormatMoney(s.cost) or "|cff40ff40Ready|r")
+			if s.cost < 0 then
+				btn.RightTop:SetText("|cff40ff40" .. FWC.FormatMoney(s.cost) .. "|r")
+			elseif s.cost > 0 then
+				btn.RightTop:SetText(FWC.FormatMoney(s.cost))
+			else
+				btn.RightTop:SetText("|cff40ff40Ready|r")
+			end
 			btn.RightSub:SetText("+" .. s.rep .. " rep")
 		end
 
@@ -326,10 +332,19 @@ local function InitRow(btn, row)
 		local e = row.eval
 		local info = FWC.ItemInfo(e.id)
 		btn.Icon:SetTexture(info.icon or FWC.WRIT_ICON)
-		btn.Name:SetText(FWC.ItemName(e.id))
+		local completed = FWC.Writs.IsCompleted(e.writ)
+		local meetsLvl = FWC.Writs.MeetsLevel(e.writ)
+		local prefix = ""
+		if completed then
+			prefix = "|cff888888[Done]|r "
+		elseif not meetsLvl then
+			prefix = string.format("|cffff4444[Lvl %d]|r ", FWC.Writs.MinLevel(e.writ))
+		end
+		btn.Name:SetText(prefix .. FWC.ItemName(e.id))
 		local r, g, b = FWC.QualityColor(e.quality)
 		if FWC.Writs.IsAccepted(e.writ) then r, g, b = 1, 0.82, 0
-		elseif FWC.Writs.IsTurnedInToday(e.writ) then r, g, b = 0.5, 0.5, 0.5 end
+		elseif completed then r, g, b = 0.5, 0.5, 0.5
+		elseif not meetsLvl then r, g, b = 0.75, 0.35, 0.35 end
 		btn.Name:SetTextColor(r, g, b)
 
 		local parts = {}
@@ -339,7 +354,12 @@ local function InitRow(btn, row)
 		local loc = FWC.Writs.Location(e.writ)
 		if loc and loc.npcName then parts[#parts + 1] = loc.npcName end
 		btn.Sub:SetText(table.concat(parts, " · "))
-		btn.RightTop:SetText(e.total and FWC.FormatMoney(e.total) or "-")
+		if e.total then
+			local money = FWC.FormatMoney(e.total)
+			btn.RightTop:SetText(e.total < 0 and ("|cff40ff40" .. money .. "|r") or money)
+		else
+			btn.RightTop:SetText("-")
+		end
 		btn.RightSub:SetText(e.rep and ("+" .. e.rep .. " rep") or "")
 
 	elseif row.mode == "questPick" then
@@ -885,9 +905,10 @@ function PlannerUI.Refresh()
 			end
 			local qStr = (plan.questCount and plan.questCount > 0) and string.format("+%dq", plan.questCount) or ""
 			local incStr = (not plan.complete and res.needRep > 0) and " |cffffaa44(Part)|r" or ""
+			local costStr = plan.cost < 0 and ("|cff40ff40" .. FWC.FormatMoney(plan.cost) .. "|r") or FWC.FormatMoney(plan.cost)
 			return string.format("%dw%s · +%s rep%s\n~%s · %s",
 				plan.writCount or #plan.route, qStr, FWC.FormatNumber(plan.rep), incStr,
-				FWC.FormatTime(plan.secs), FWC.FormatMoney(plan.cost))
+				FWC.FormatTime(plan.secs), costStr)
 		end
 
 		local function ReceiptStats(rp)

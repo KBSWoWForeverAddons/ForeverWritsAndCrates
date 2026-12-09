@@ -58,7 +58,9 @@ FWC.PROFESSION_SKILL_LINES = {
 }
 FWC.TIER_ORDER = { journeyman = 1, expert = 2, artisan = 3 }
 FWC.TIER_LABELS = { journeyman = "Journeyman", expert = "Expert", artisan = "Artisan" }
-FWC.TIER_REP = { journeyman = 75, expert = 125, artisan = 200 }
+FWC.TIER_REP = { journeyman = 175, expert = 225, artisan = 300 }
+FWC.TIER_GOLD = { journeyman = 10000, expert = 25000, artisan = 60000 }
+FWC.TIER_MIN_LEVEL = { journeyman = 1, expert = 20, artisan = 35 }
 
 local CHAT_PREFIX = "|cff33ccffForever Writs & Crates:|r "
 
@@ -484,6 +486,10 @@ FWC.On("CURRENCY_DISPLAY_UPDATE", function()
 	FWC.stateVersion = (FWC.stateVersion or 0) + 1
 	FWC.RefreshUI()
 end)
+FWC.On("PLAYER_LEVEL_UP", function()
+	FWC.stateVersion = (FWC.stateVersion or 0) + 1
+	FWC.RefreshUI()
+end)
 
 --------------------------------------------------------------------------------
 -- Currency (Merchant's Favor)
@@ -644,7 +650,7 @@ function FWC.Rep.SetGoalStanding(standing)
 end
 
 --------------------------------------------------------------------------------
--- Writ Runtime Helpers (Locations, Professions, Daily Turn-ins, Quest Log)
+-- Writ Runtime Helpers (Locations, Professions, One-Time Completion, Quest Log)
 --------------------------------------------------------------------------------
 FWC.Writs = {}
 
@@ -681,6 +687,26 @@ end
 function FWC.Writs.Rep(writ)
 	if not writ then return nil end
 	return writ.rep or FWC.TIER_REP[writ.tier]
+end
+
+function FWC.Writs.GoldReward(writ)
+	if not writ then return 0 end
+	return writ.gold or FWC.TIER_GOLD[writ.tier] or 0
+end
+
+function FWC.Writs.MinLevel(writ)
+	if not writ then return 1 end
+	return writ.minLevel or FWC.TIER_MIN_LEVEL[writ.tier] or 1
+end
+
+function FWC.Writs.PlayerLevel()
+	local lvl = FWC.SafeCall(UnitLevel, "player")
+	if type(lvl) == "number" and lvl > 0 then return lvl end
+	return 60
+end
+
+function FWC.Writs.MeetsLevel(writ)
+	return FWC.Writs.PlayerLevel() >= FWC.Writs.MinLevel(writ)
 end
 
 -- Customer key for the 1-writ-per-customer-per-day rule.
@@ -800,11 +826,10 @@ end
 
 function FWC.Writs.PruneTurnIns()
 	if not FWC.db or type(FWC.db.turnedIn) ~= "table" then return end
-	local now = time()
 	for guid, rec in pairs(FWC.db.turnedIn) do
 		if type(rec) == "table" then
-			for qid, resetAt in pairs(rec) do
-				if type(resetAt) ~= "number" or resetAt <= now then rec[qid] = nil end
+			for qid, val in pairs(rec) do
+				if type(val) == "number" then rec[qid] = nil end
 			end
 			if next(rec) == nil then FWC.db.turnedIn[guid] = nil end
 		else
@@ -815,12 +840,11 @@ end
 
 function FWC.Writs.RecordTurnIn(questID)
 	local rec = CharTurnIns(true)
-	local sec = FWC.Writs.SecondsUntilReset()
-	if not rec or not sec or type(questID) ~= "number" then return end
-	rec[questID] = time() + sec
+	if not rec or type(questID) ~= "number" then return end
+	rec[questID] = true
 end
 
-function FWC.Writs.IsTurnedInToday(writ)
+function FWC.Writs.IsCompleted(writ)
 	local qid = type(writ) == "table" and writ.quest or writ
 	if type(qid) ~= "number" then return false end
 	if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
@@ -828,9 +852,10 @@ function FWC.Writs.IsTurnedInToday(writ)
 		if ok and done == true then return true end
 	end
 	local rec = CharTurnIns(false)
-	local resetAt = rec and rec[qid]
-	return type(resetAt) == "number" and resetAt > time()
+	return rec ~= nil and rec[qid] == true
 end
+
+FWC.Writs.IsTurnedInToday = FWC.Writs.IsCompleted
 
 function FWC.Writs.IsAccepted(writ)
 	local qid = type(writ) == "table" and writ.quest or writ
@@ -1220,12 +1245,5 @@ end)
 
 FWC.On("PLAYER_ENTERING_WORLD", function()
 	FWC.Writs.PruneTurnIns()
-	local sec = FWC.Writs.SecondsUntilReset()
-	if sec and sec > 0 then
-		FWC.After(sec + 5, function()
-			FWC.Writs.PruneTurnIns()
-			FWC.RefreshUI()
-		end)
-	end
 	FWC.After(2, LearnFromQuestLog)
 end)

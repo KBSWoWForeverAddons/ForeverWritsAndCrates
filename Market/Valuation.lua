@@ -205,10 +205,13 @@ function V.EvaluateWrit(book, writ)
 	row.writQuote = V.Quote(book.items[writ.id], 1)
 	row.quality = FWC.ItemQuality(writ.id, 3)
 	row.rep = FWC.Writs.Rep(writ)
+	row.goldReward = FWC.Writs.GoldReward(writ) or 0
 	if row.fill.cost and row.rep then
-		row.fillPerHundred = row.fill.cost / row.rep * 100
+		row.fillNet = row.fill.cost - row.goldReward
+		row.fillPerHundred = row.fillNet / row.rep * 100
 		if row.writQuote.cost then
-			row.total = row.fill.cost + row.writQuote.cost
+			row.grossTotal = row.fill.cost + row.writQuote.cost
+			row.total = row.grossTotal - row.goldReward
 			row.perHundred = row.total / row.rep * 100
 		end
 	end
