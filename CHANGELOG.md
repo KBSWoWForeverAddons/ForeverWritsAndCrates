@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.6.2] - 2026-12-10
+
+### Fixed
+- **Waylaid Crate Level Requirement Filtering:** Filters Merchant's Favor and Forged Delivery Receipt recommendations to crates your character meets the level requirement for (Apprentice/Journeyman 10, Expert 20, Artisan 35), sorts usable crates first on the Crates tab, and flags level-locked crates with `[Lvl X]` tags and tooltip warnings.
+- **Multi-Crate AH Quantity Auto-Fill:** Scales commodity quantity auto-fill to match the number of crates planned or purchased (e.g. buying 2 crates pre-fills materials for 2 crates) and automatically re-populates any remaining quantity after partial purchases instead of resetting to 1.
+
 ## [v1.6.1] - 2026-12-09
 
 ### Changed
