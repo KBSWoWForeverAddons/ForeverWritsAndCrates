@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.6.5] - 2026-12-11
+
+### Added
+- **Continent Filter for Writs:** Added **Zones: Both / Eastern Kingdoms / Kalimdor** radio buttons on the Auction House **Writs** tab (and `/fwc continent [all|ek|kalimdor]`). Scanning, browsing, and Route Planner buy recommendations skip writs on the ignored continent (owned bag/quest-log writs stay routable, and Auctionator overlays / bag tracking keep full coverage).
+
+### Changed
+- **Unfulfilled Bag Writs Pinned to Top:** Writs already in your bags or quest log that still need fill items are now pinned at the top as **`[Bag - Fill]`** in all AH Writs sort modes (`Fast`, `Bags`, `Cost`) and in a **Bag Writs to Fill** section across all three Planner views (`Fastest Writs`, `Cheapest Writs`, and `Forged Receipts`)—even when their required item is currently unlisted on the AH. Pending AH mail items now count toward coverage automatically.
+
 ## [v1.6.4] - 2026-12-11
 
 ### Changed
