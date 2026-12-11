@@ -52,7 +52,11 @@ local function ReadQuantity(at, itemID)
 	return qty
 end
 
-function Bridge.GetEntry(itemID)
+local function LastAuctionatorScanAt(own)
+	return own and type(own.auctionatorScanAt) == "number" and own.auctionatorScanAt or nil
+end
+
+function Bridge.GetEntry(itemID, scanAt)
 	if not Bridge.Available() then return nil end
 	local at = GetAuctionator()
 	local okP, price = pcall(at.API.v1.GetAuctionPriceByItemID, ADDON_NAME, itemID)
@@ -63,21 +67,31 @@ function Bridge.GetEntry(itemID)
 	local today = EpochToScanDay(time())
 	local day = today and (today - age) or nil
 	local d0 = ScanDay0()
+	local entryAt
+	if age == 0 and type(scanAt) == "number" and today and EpochToScanDay(scanAt) == today then
+		entryAt = scanAt
+	else
+		entryAt = (d0 and day) and (d0 + day * DAY_SECONDS) or (time() - age * DAY_SECONDS)
+	end
 	return {
 		min = price,
 		qty = ReadQuantity(at, itemID),
 		source = "auctionator",
 		seenDays = age,
 		day = day,
-		at = (d0 and day) and (d0 + day * DAY_SECONDS) or (time() - age * DAY_SECONDS),
+		at = entryAt,
 	}
 end
 
-local function IsNewer(theirs, ours)
+local function IsNewer(theirs, ours, scanAt)
 	if type(ours) ~= "table" or type(ours.at) ~= "number" then return true end
 	local ourDay = EpochToScanDay(ours.at)
 	if not ourDay or type(theirs.day) ~= "number" then return false end
-	return theirs.day > ourDay
+	if theirs.day > ourDay then return true end
+	if theirs.day == ourDay and theirs.seenDays == 0 and type(scanAt) == "number" and scanAt > ours.at then
+		return true
+	end
+	return false
 end
 
 function Bridge.Invalidate()
@@ -101,10 +115,11 @@ function FWC.Prices()
 	local merged = {}
 	for id, entry in pairs(own.items) do merged[id] = entry end
 
+	local scanAt = LastAuctionatorScanAt(own)
 	local used, newest, newestAt = 0, nil, nil
 	for _, id in ipairs(FWC.AllItemIDs("all")) do
-		local theirs = Bridge.GetEntry(id)
-		if theirs and IsNewer(theirs, own.items[id]) then
+		local theirs = Bridge.GetEntry(id, scanAt)
+		if theirs and IsNewer(theirs, own.items[id], scanAt) then
 			merged[id] = theirs
 			used = used + 1
 			if not newest or theirs.seenDays < newest then
@@ -153,19 +168,31 @@ function FWC.PricesAge()
 	return age, age > FWC.STALE_AFTER
 end
 
--- Subscribe to Auctionator's EventBus so UI updates automatically after Auctionator scans.
+-- Subscribe to Auctionator's DB updates so UI updates automatically after Auctionator scans.
+local function OnAuctionatorScan()
+	local own = FWC.PriceBook()
+	if own then own.auctionatorScanAt = time() end
+	Bridge.Invalidate()
+	FWC.RefreshUI()
+end
+
 local listener = {
-	ReceiveEvent = function()
-		Bridge.Invalidate()
-		FWC.RefreshUI()
-	end,
+	ReceiveEvent = OnAuctionatorScan,
 }
 
 local function HookEventBus()
 	local at = GetAuctionator()
-	local bus = at and at.EventBus
+	if not at then return end
+	if hookedBus == at then return end
+	local v1 = type(at.API) == "table" and type(at.API.v1) == "table" and at.API.v1 or nil
+	if v1 and type(v1.RegisterForDBUpdate) == "function" then
+		if pcall(v1.RegisterForDBUpdate, ADDON_NAME, OnAuctionatorScan) then
+			hookedBus = at
+			return
+		end
+	end
+	local bus = at.EventBus
 	if type(bus) ~= "table" or type(bus.Register) ~= "function" then return end
-	if hookedBus == bus then return end
 	local events = {}
 	if type(at.IncrementalScan) == "table" and type(at.IncrementalScan.Events) == "table" then
 		if at.IncrementalScan.Events.PricesProcessed then events[#events + 1] = at.IncrementalScan.Events.PricesProcessed end
@@ -175,7 +202,7 @@ local function HookEventBus()
 		if at.FullScan.Events.ScanComplete then events[#events + 1] = at.FullScan.Events.ScanComplete end
 	end
 	if #events > 0 and pcall(bus.Register, bus, listener, events) then
-		hookedBus = bus
+		hookedBus = at
 	end
 end
 
