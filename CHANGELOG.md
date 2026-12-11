@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.6.3] - 2026-12-11
+
+### Added
+- **Zone-Level Safety Filtering for Writs:** Added minimum level data for all 27 Craftsman's Writ turn-in zones (using `Library Books Tracker` thresholds: **Safe** `<= 0`, **Manageable** `<= 3`, **Risky** `<= 7`, **Dangerous** `> 7` levels above the player; Moonglade counts as level `10` for Druids via `Teleport: Moonglade`).
+- **Zone Safety Tags & Tooltips:** Added color-coded `[Risky]` (orange) and `[Dangerous]` (red) tags in the Auction House panel and By Zone browser, plus a `Zone safety: <label> (lvl X+ zone)` tooltip line for Manageable/Risky/Dangerous turn-in zones.
+
+### Changed
+- **Safer Writ Recommendations:** Route Planner buy recommendations now only pick writs in **Safe** and **Manageable** zones (writs already in your bags/quest log remain routable), and Risky/Dangerous writs sort below safe writs in all Auction House sort modes (`Fast`, `Bags`, `Cost`).
+
 ## [v1.6.2] - 2026-12-10
 
 ### Fixed
