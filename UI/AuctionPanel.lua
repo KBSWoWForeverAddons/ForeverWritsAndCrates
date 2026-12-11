@@ -119,6 +119,10 @@ function Panel.AddWritTooltipLines(tip, row)
 			tip:AddLine(string.format("Requires level %d (you are level %d)", minLvl, FWC.Writs.PlayerLevel()), 1, 0.25, 0.25)
 		end
 	end
+	local safety = FWC.Writs.ZoneSafety(row.writ)
+	if safety and safety.rank >= 2 then
+		tip:AddLine(string.format("Zone safety: %s (lvl %d+ zone)", safety.label, safety.minLevel), safety.r, safety.g, safety.b)
+	end
 	if row.goldReward and row.goldReward > 0 then
 		tip:AddLine("Gold reward: up to " .. FWC.FormatMoney(row.goldReward), 1, 0.82, 0)
 	end
@@ -210,6 +214,7 @@ local function BuildRows()
 	local function CanDoWrit(r)
 		return (r.kind == "writ") and (r.score ~= nil)
 			and not r.isOwnedWrit and not FWC.Writs.IsCompleted(r.writ) and FWC.Writs.MeetsLevel(r.writ)
+			and FWC.Writs.IsZoneSafe(r.writ)
 	end
 
 	if mode == "nearbags" and lastBagAnchorCount > 0 then
@@ -368,12 +373,15 @@ local function InitRow(btn, row)
 	if row.kind == "writ" then
 		local completed = FWC.Writs.IsCompleted(row.writ)
 		local meetsLvl = FWC.Writs.MeetsLevel(row.writ)
+		local safety = FWC.Writs.ZoneSafety(row.writ)
 		if FWC.Writs.IsAccepted(row.writ) or row.isOwnedWrit then
 			r, g, b = unpack(COLOR_ACCEPTED)
 		elseif completed then
 			r, g, b = unpack(COLOR_TURNED_IN)
 		elseif not meetsLvl then
 			r, g, b = 0.75, 0.35, 0.35
+		elseif safety and not safety.safe then
+			r, g, b = safety.r, safety.g, safety.b
 		end
 		btn.Icon:SetTexture(info.icon or FWC.WRIT_ICON)
 		local namePrefix = ""
@@ -383,6 +391,8 @@ local function InitRow(btn, row)
 			namePrefix = "|cff888888[Done]|r "
 		elseif not meetsLvl then
 			namePrefix = string.format("|cffff4444[Lvl %d]|r ", FWC.Writs.MinLevel(row.writ))
+		elseif safety and not safety.safe then
+			namePrefix = string.format("%s[%s]|r ", safety.hex, safety.label)
 		end
 		btn.Name:SetText(namePrefix .. (info.name or ("#" .. row.id)))
 		btn.Name:SetTextColor(r, g, b)

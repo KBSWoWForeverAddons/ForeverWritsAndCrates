@@ -338,17 +338,21 @@ local function InitRow(btn, row)
 		btn.Icon:SetTexture(info.icon or FWC.WRIT_ICON)
 		local completed = FWC.Writs.IsCompleted(e.writ)
 		local meetsLvl = FWC.Writs.MeetsLevel(e.writ)
+		local safety = FWC.Writs.ZoneSafety(e.writ)
 		local prefix = ""
 		if completed then
 			prefix = "|cff888888[Done]|r "
 		elseif not meetsLvl then
 			prefix = string.format("|cffff4444[Lvl %d]|r ", FWC.Writs.MinLevel(e.writ))
+		elseif safety and not safety.safe then
+			prefix = string.format("%s[%s]|r ", safety.hex, safety.label)
 		end
 		btn.Name:SetText(prefix .. FWC.ItemName(e.id))
 		local r, g, b = FWC.QualityColor(e.quality)
 		if FWC.Writs.IsAccepted(e.writ) then r, g, b = 1, 0.82, 0
 		elseif completed then r, g, b = 0.5, 0.5, 0.5
-		elseif not meetsLvl then r, g, b = 0.75, 0.35, 0.35 end
+		elseif not meetsLvl then r, g, b = 0.75, 0.35, 0.35
+		elseif safety and not safety.safe then r, g, b = safety.r, safety.g, safety.b end
 		btn.Name:SetTextColor(r, g, b)
 
 		local parts = {}

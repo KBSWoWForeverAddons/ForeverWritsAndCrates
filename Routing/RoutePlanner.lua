@@ -875,10 +875,10 @@ function Planner.PlanForStanding(targetStanding)
 		end
 	end
 
-	-- Gather buyable candidates (not owned, not completed, meets level, known location, listed on AH)
+	-- Gather buyable candidates (not owned, not completed, meets level, safe zone, known location, listed on AH)
 	local cands = {}
 	for _, w in ipairs(FWC.WritsList()) do
-		if not WritOwned(w) and not FWC.Writs.IsCompleted(w) and FWC.Writs.MeetsLevel(w) then
+		if not WritOwned(w) and not FWC.Writs.IsCompleted(w) and FWC.Writs.MeetsLevel(w) and FWC.Writs.IsZoneSafe(w) then
 			local loc = FWC.Writs.Location(w)
 			if loc then
 				local pos = FWC.Travel.Point(loc.map, loc.x or 50, loc.y or 50)

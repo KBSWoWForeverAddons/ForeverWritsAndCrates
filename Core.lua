@@ -62,6 +62,35 @@ FWC.TIER_LABELS = { journeyman = "Journeyman", expert = "Expert", artisan = "Art
 FWC.TIER_REP = { journeyman = 175, expert = 225, artisan = 300 }
 FWC.TIER_GOLD = { journeyman = 10000, expert = 25000, artisan = 60000 }
 FWC.TIER_MIN_LEVEL = { journeyman = 1, expert = 20, artisan = 35 }
+FWC.ZONE_MIN_LEVEL = {
+	[1416] = 30, -- Alterac Mountains
+	[1417] = 30, -- Arathi Highlands
+	[1418] = 35, -- Badlands
+	[1419] = 45, -- Blasted Lands
+	[1423] = 53, -- Eastern Plaguelands
+	[1424] = 20, -- Hillsbrad Foothills
+	[1425] = 40, -- The Hinterlands
+	[1427] = 43, -- Searing Gorge
+	[1430] = 55, -- Deadwind Pass
+	[1431] = 18, -- Duskwood
+	[1434] = 30, -- Stranglethorn Vale
+	[1435] = 35, -- Swamp of Sorrows
+	[1437] = 20, -- Wetlands
+	[1440] = 18, -- Ashenvale
+	[1441] = 25, -- Thousand Needles
+	[1442] = 15, -- Stonetalon Mountains
+	[1443] = 30, -- Desolace
+	[1444] = 40, -- Feralas
+	[1445] = 35, -- Dustwallow Marsh
+	[1446] = 40, -- Tanaris
+	[1447] = 45, -- Azshara
+	[1448] = 48, -- Felwood
+	[1449] = 48, -- Un'Goro Crater
+	[1450] = 48, -- Moonglade (10 for Druids via Teleport: Moonglade)
+	[1451] = 55, -- Silithus
+	[1452] = 53, -- Winterspring
+	[2548] = 40, -- Riverglades
+}
 
 local CHAT_PREFIX = "|cff33ccffForever Writs & Crates:|r "
 
@@ -730,6 +759,37 @@ end
 
 function FWC.Writs.MeetsLevel(writ)
 	return FWC.Writs.PlayerLevel() >= FWC.Writs.MinLevel(writ)
+end
+
+function FWC.Writs.ZoneMinLevel(writ)
+	if not writ then return 1 end
+	local loc = FWC.Writs.Location(writ)
+	local mapID = (loc and loc.map) or writ.zone
+	if mapID == 1450 then
+		local _, classFile = UnitClass and UnitClass("player")
+		if classFile == "DRUID" then return 10 end
+	end
+	return (mapID and FWC.ZONE_MIN_LEVEL[mapID]) or FWC.Writs.MinLevel(writ)
+end
+
+-- Matches Library Books Tracker difficulty thresholds:
+-- diff <= 0: Safe, diff <= 3: Manageable, diff <= 7: Risky, diff > 7: Dangerous.
+function FWC.Writs.ZoneSafety(writ)
+	local minLvl = FWC.Writs.ZoneMinLevel(writ)
+	local diff = minLvl - FWC.Writs.PlayerLevel()
+	if diff <= 0 then
+		return { rank = 1, label = "Safe", safe = true, minLevel = minLvl, r = 0.25, g = 0.90, b = 0.35, hex = "|cff40e659" }
+	elseif diff <= 3 then
+		return { rank = 2, label = "Manageable", safe = true, minLevel = minLvl, r = 1.0, g = 0.85, b = 0.20, hex = "|cffffd933" }
+	elseif diff <= 7 then
+		return { rank = 3, label = "Risky", safe = false, minLevel = minLvl, r = 1.0, g = 0.50, b = 0.15, hex = "|cffff8026" }
+	else
+		return { rank = 4, label = "Dangerous", safe = false, minLevel = minLvl, r = 1.0, g = 0.25, b = 0.25, hex = "|cffff4040" }
+	end
+end
+
+function FWC.Writs.IsZoneSafe(writ)
+	return FWC.Writs.ZoneSafety(writ).safe
 end
 
 -- Customer key for the 1-writ-per-customer-per-day rule.
