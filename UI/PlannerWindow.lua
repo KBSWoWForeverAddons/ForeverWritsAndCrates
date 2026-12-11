@@ -277,14 +277,18 @@ local function InitRow(btn, row)
 		else
 			local info = FWC.ItemInfo(s.writ.id)
 			btn.Icon:SetTexture(info.icon or FWC.WRIT_ICON)
-			local tag = s.owned and "|cff40ff40[Owned]|r " or "|cffffd100[Buy]|r "
-			btn.Name:SetText(string.format("%d. %s%s", row.index, tag, FWC.ItemName(s.writ.id)))
+			if row.bagFill then
+				btn.Name:SetText("|cffffd100[Bag - Fill]|r " .. FWC.ItemName(s.writ.id))
+			else
+				local tag = s.owned and "|cff40ff40[Owned]|r " or "|cffffd100[Buy]|r "
+				btn.Name:SetText(string.format("%d. %s%s", row.index, tag, FWC.ItemName(s.writ.id)))
+			end
 			btn.Name:SetTextColor(1, 1, 1)
 
 			local needText = ""
 			if s.writ.needs and s.writ.needs[1] then
 				local n = s.writ.needs[1]
-				local have = FWC.BagCount(n.item)
+				local have = FWC.TotalOwnedCount and FWC.TotalOwnedCount(n.item) or FWC.BagCount(n.item)
 				local itemColor = (have >= n.count) and "|cff40ff40" or "|cffffaa44"
 				needText = string.format("%s%dx %s|r", itemColor, n.count, FWC.ItemName(n.item))
 			end
@@ -292,7 +296,9 @@ local function InitRow(btn, row)
 			local npc = (s.loc and s.loc.npcName) or ""
 			btn.Sub:SetText(needText .. "  |  " .. zone .. (npc ~= "" and (" (" .. npc .. ")") or ""))
 
-			if (s.upfrontCost or 0) == 0 and (s.cost or 0) == 0 then
+			if row.bagFill and s.cost == nil then
+				btn.RightTop:SetText("|cffffaa44Not listed|r")
+			elseif (s.upfrontCost or 0) == 0 and (s.cost or 0) == 0 then
 				btn.RightTop:SetText("|cff40ff40Ready|r")
 			else
 				btn.RightTop:SetText(FWC.FormatNetCost(s.cost))
@@ -976,6 +982,19 @@ function PlannerUI.Refresh()
 		StyleCard(frame.FastCard, selectedPlanKind == "fastest", BadgeText("fastest"), WritStats(res.fastest))
 		StyleCard(frame.CheapCard, selectedPlanKind == "cheapest", BadgeText("cheapest"), WritStats(res.cheapest))
 		StyleCard(frame.ReceiptCard, selectedPlanKind == "receipts", BadgeText("receipts"), ReceiptStats(res.receipts))
+
+		local bagFill = FWC.RoutePlanner.UnfulfilledOwnedWrits()
+		if #bagFill > 0 then
+			rows[#rows + 1] = {
+				mode = "receiptHeader",
+				icon = FWC.WRIT_ICON,
+				title = string.format("Bag Writs to Fill (%d)", #bagFill),
+				sub = "Click any writ at the AH to buy its required item.",
+			}
+			for _, stop in ipairs(bagFill) do
+				rows[#rows + 1] = { mode = "repStop", stop = stop, bagFill = true }
+			end
+		end
 
 		if selectedPlanKind == "receipts" then
 			local rp = res.receipts

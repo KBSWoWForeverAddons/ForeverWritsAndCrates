@@ -117,7 +117,7 @@ function FWC.Prices()
 
 	local scanAt = LastAuctionatorScanAt(own)
 	local used, newest, newestAt = 0, nil, nil
-	for _, id in ipairs(FWC.AllItemIDs("all")) do
+	for _, id in ipairs(FWC.AllItemIDs("all", true)) do
 		local theirs = Bridge.GetEntry(id, scanAt)
 		if theirs and IsNewer(theirs, own.items[id], scanAt) then
 			merged[id] = theirs

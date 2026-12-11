@@ -190,7 +190,7 @@ local function BuildRows()
 		return FWC.Valuation.EvaluateAllCrates(book)
 	end
 
-	local rows = FWC.Valuation.EvaluateAllWrits(book)
+	local allRows = FWC.Valuation.EvaluateAllWrits(book)
 	local startPt = FWC.Travel.PlayerPoint()
 	local mode = WritSortMode()
 	local bagInfo = FWC.RoutePlanner.GetOwnedWritAnchors()
@@ -200,16 +200,29 @@ local function BuildRows()
 		for _ in pairs(bagInfo.ownedIDs) do lastOwnedWritCount = lastOwnedWritCount + 1 end
 	end
 
-	for _, r in ipairs(rows) do
-		r.travelSecs = FWC.RoutePlanner.EstimateWritTravelSecs(r.writ, startPt)
+	local rows = {}
+	for _, r in ipairs(allRows) do
 		r.isOwnedWrit = bagInfo.ownedIDs[r.writ.id] or false
-		if mode == "nearbags" and lastBagAnchorCount > 0 then
-			r.bagHopSecs, r.bagHopAnchor = FWC.RoutePlanner.MinTravelFromAnchors(r.writ, bagInfo)
+		if r.isOwnedWrit then
+			r.missingItems = FWC.RoutePlanner.MissingItemCount(r.writ)
+		end
+		if r.isOwnedWrit or FWC.Writs.MatchesContinent(r.writ) then
+			r.travelSecs = FWC.RoutePlanner.EstimateWritTravelSecs(r.writ, startPt)
+			if mode == "nearbags" and lastBagAnchorCount > 0 then
+				r.bagHopSecs, r.bagHopAnchor = FWC.RoutePlanner.MinTravelFromAnchors(r.writ, bagInfo)
+			end
+			rows[#rows + 1] = r
 		end
 	end
 
 	local receipt = FWC.Valuation.EvaluateReceipt(book, FWC.EligibleCrates())
 	rows[#rows + 1] = receipt
+
+	local function OwnedPriority(r)
+		if r.isOwnedWrit and (r.missingItems or 0) > 0 then return 1 end
+		if r.isOwnedWrit then return 2 end
+		return 3
+	end
 
 	local function CanDoWrit(r)
 		return (r.kind == "writ") and (r.score ~= nil)
@@ -219,6 +232,14 @@ local function BuildRows()
 
 	if mode == "nearbags" and lastBagAnchorCount > 0 then
 		table.sort(rows, function(a, b)
+			local oa, ob = OwnedPriority(a), OwnedPriority(b)
+			if oa ~= ob then return oa < ob end
+			if oa < 3 then
+				local sa = a.score or a.fillScore or math.huge
+				local sb = b.score or b.fillScore or math.huge
+				if sa ~= sb then return sa < sb end
+				return a.id < b.id
+			end
 			local aBuy = CanDoWrit(a) and (a.bagHopSecs ~= nil)
 			local bBuy = CanDoWrit(b) and (b.bagHopSecs ~= nil)
 			if aBuy ~= bBuy then return aBuy end
@@ -228,13 +249,20 @@ local function BuildRows()
 				end
 				return (a.score or math.huge) < (b.score or math.huge)
 			end
-			if (a.isOwnedWrit or false) ~= (b.isOwnedWrit or false) then return a.isOwnedWrit end
 			local ha, hb = a.bagHopSecs or math.huge, b.bagHopSecs or math.huge
 			if ha ~= hb then return ha < hb end
 			return (a.score or math.huge) < (b.score or math.huge)
 		end)
 	elseif mode == "fastest" or (mode == "nearbags" and lastBagAnchorCount == 0) then
 		table.sort(rows, function(a, b)
+			local oa, ob = OwnedPriority(a), OwnedPriority(b)
+			if oa ~= ob then return oa < ob end
+			if oa < 3 then
+				local sa = a.score or a.fillScore or math.huge
+				local sb = b.score or b.fillScore or math.huge
+				if sa ~= sb then return sa < sb end
+				return a.id < b.id
+			end
 			local aAvail = CanDoWrit(a) and (a.travelSecs ~= nil)
 			local bAvail = CanDoWrit(b) and (b.travelSecs ~= nil)
 			if aAvail ~= bAvail then return aAvail end
@@ -251,6 +279,14 @@ local function BuildRows()
 		end)
 	else
 		table.sort(rows, function(a, b)
+			local oa, ob = OwnedPriority(a), OwnedPriority(b)
+			if oa ~= ob then return oa < ob end
+			if oa < 3 then
+				local sa = a.score or a.fillScore or math.huge
+				local sb = b.score or b.fillScore or math.huge
+				if sa ~= sb then return sa < sb end
+				return a.id < b.id
+			end
 			local aAvail = (a.kind == "receipt" and a.score ~= nil) or CanDoWrit(a)
 			local bAvail = (b.kind == "receipt" and b.score ~= nil) or CanDoWrit(b)
 			if aAvail ~= bAvail then return aAvail end
@@ -386,7 +422,11 @@ local function InitRow(btn, row)
 		btn.Icon:SetTexture(info.icon or FWC.WRIT_ICON)
 		local namePrefix = ""
 		if row.isOwnedWrit then
-			namePrefix = "|cff40ff40[In Bag]|r "
+			if (row.missingItems or 0) > 0 then
+				namePrefix = "|cffffd100[Bag - Fill]|r "
+			else
+				namePrefix = "|cff40ff40[Bag - Ready]|r "
+			end
 		elseif completed then
 			namePrefix = "|cff888888[Done]|r "
 		elseif not meetsLvl then
@@ -576,7 +616,14 @@ local function EnsurePanel()
 		elseif ActiveTab() == "crates" then
 			GameTooltip:AddLine("Scans all Waylaid Crates and their fill materials to find the cheapest way to reach your Merchant's Favor goal.", 1, 1, 1, true)
 		else
-			GameTooltip:AddLine("Scans all Writs, Waylaid Crates, and their fill materials so you can compare the cheapest and fastest way to reach your reputation goal.", 1, 1, 1, true)
+			local cf = FWC.Writs.ContinentFilter()
+			if cf == "ek" then
+				GameTooltip:AddLine("Scans Eastern Kingdoms Writs (ignoring Kalimdor), Waylaid Crates, and fill materials.", 1, 1, 1, true)
+			elseif cf == "kalimdor" then
+				GameTooltip:AddLine("Scans Kalimdor Writs (ignoring Eastern Kingdoms), Waylaid Crates, and fill materials.", 1, 1, 1, true)
+			else
+				GameTooltip:AddLine("Scans all Writs, Waylaid Crates, and their fill materials so you can compare the cheapest and fastest way to reach your reputation goal.", 1, 1, 1, true)
+			end
 		end
 		GameTooltip:Show()
 	end)
@@ -714,7 +761,7 @@ local function EnsurePanel()
 	local goalHeader = CreateFrame("Frame", nil, inset, "BackdropTemplate")
 	goalHeader:SetPoint("TOPLEFT", inset, "TOPLEFT", 4, -4)
 	goalHeader:SetPoint("TOPRIGHT", inset, "TOPRIGHT", -4, -4)
-	goalHeader:SetHeight(98)
+	goalHeader:SetHeight(118)
 	goalHeader:SetBackdrop({
 		bgFile = "Interface\\BUTTONS\\WHITE8X8",
 		edgeFile = "Interface\\BUTTONS\\WHITE8X8",
@@ -764,8 +811,40 @@ local function EnsurePanel()
 		prevAnchor = r
 	end
 
+	local contLabel = goalHeader:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+	contLabel:SetPoint("TOPLEFT", goalHeader, "TOPLEFT", 6, -42)
+	contLabel:SetText("Zones:")
+
+	local CONTINENT_OPTIONS = {
+		{ key = "all", label = "Both" },
+		{ key = "ek", label = "Eastern Kingdoms" },
+		{ key = "kalimdor", label = "Kalimdor" },
+	}
+	f.ContinentRadios = {}
+	local prevCont = contLabel
+	for idx, opt in ipairs(CONTINENT_OPTIONS) do
+		local r = CreateFrame("CheckButton", nil, goalHeader, "UIRadioButtonTemplate")
+		r:SetSize(16, 16)
+		if idx == 1 then
+			r:SetPoint("LEFT", prevCont, "RIGHT", 6, 0)
+		else
+			r:SetPoint("LEFT", prevCont.text, "RIGHT", 10, 0)
+		end
+		if not r.text then
+			r.text = r:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+			r.text:SetPoint("LEFT", r, "RIGHT", 2, 0)
+		end
+		r.text:SetText(opt.label)
+		r.continent = opt.key
+		r:SetScript("OnClick", function(self)
+			FWC.Writs.SetContinentFilter(self.continent)
+		end)
+		f.ContinentRadios[#f.ContinentRadios + 1] = r
+		prevCont = r
+	end
+
 	local recBox = CreateFrame("Button", nil, goalHeader, "BackdropTemplate")
-	recBox:SetPoint("TOPLEFT", goalHeader, "TOPLEFT", 4, -42)
+	recBox:SetPoint("TOPLEFT", goalHeader, "TOPLEFT", 4, -62)
 	recBox:SetPoint("BOTTOMRIGHT", goalHeader, "BOTTOMRIGHT", -4, 4)
 	recBox:SetBackdrop({
 		bgFile = "Interface\\BUTTONS\\WHITE8X8",
@@ -1091,6 +1170,17 @@ local function RefreshGoalHeader(f, isScanning)
 		end
 	end
 
+	local contFilter = FWC.Writs.ContinentFilter()
+	for _, r in ipairs(f.ContinentRadios or {}) do
+		local checked = (r.continent == contFilter)
+		r:SetChecked(checked)
+		if checked then
+			r.text:SetTextColor(1, 0.82, 0)
+		else
+			r.text:SetTextColor(0.9, 0.9, 0.9)
+		end
+	end
+
 	if isScanning then
 		f.RecBox.Line1:SetText("|cffffd100Scanning all Writs & Crates...|r")
 		f.RecBox.Line2:SetText("Comparing travel speed & total gold cost once scan finishes.")
@@ -1298,6 +1388,11 @@ function Panel.Refresh()
 
 	if panelFrame.GoalHeader then panelFrame.GoalHeader:SetShown(isWrits) end
 	if panelFrame.FavorGoalHeader then panelFrame.FavorGoalHeader:SetShown(not isWrits) end
+	if panelFrame.ScrollBox then
+		panelFrame.ScrollBox:ClearAllPoints()
+		panelFrame.ScrollBox:SetPoint("TOPLEFT", panelFrame.Inset or panelFrame, "TOPLEFT", 3, isWrits and -126 or -106)
+		panelFrame.ScrollBox:SetPoint("BOTTOMRIGHT", panelFrame.Inset or panelFrame, "BOTTOMRIGHT", -22, 3)
+	end
 
 	if panelFrame:IsShown() then
 		if isWrits then
@@ -1307,7 +1402,7 @@ function Panel.Refresh()
 		end
 	end
 
-	local listKey = tab .. ":" .. (isWrits and mode or cMode)
+	local listKey = tab .. ":" .. (isWrits and (mode .. ":" .. FWC.Writs.ContinentFilter()) or cMode)
 	local rebuildList = (not isScanning) or (lastListKey ~= listKey)
 	local rows = rebuildList and BuildRows() or nil
 	if rebuildList then

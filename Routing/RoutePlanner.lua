@@ -23,9 +23,42 @@ end
 local function MissingItemCount(writ)
 	local missing = 0
 	for _, need in ipairs(writ.needs or {}) do
-		missing = missing + math.max(0, need.count - FWC.BagCount(need.item))
+		local have = FWC.TotalOwnedCount and FWC.TotalOwnedCount(need.item) or FWC.BagCount(need.item)
+		missing = missing + math.max(0, need.count - have)
 	end
 	return missing
+end
+Planner.MissingItemCount = MissingItemCount
+
+function Planner.UnfulfilledOwnedWrits()
+	local book = FWC.Prices()
+	local out = {}
+	for _, w in ipairs(FWC.WritsList()) do
+		if WritOwned(w) and not FWC.Writs.IsCompleted(w) and FWC.Writs.MeetsLevel(w) then
+			local missing = MissingItemCount(w)
+			if missing > 0 then
+				local loc = FWC.Writs.Location(w)
+				local pos = loc and FWC.Travel.Point(loc.map, loc.x or 50, loc.y or 50) or nil
+				local netCost, _, upfrontCost, goldReward = NetWritCost(book, w)
+				out[#out + 1] = {
+					writ = w,
+					loc = loc,
+					pos = pos,
+					rep = FWC.Writs.Rep(w) or 0,
+					cost = netCost,
+					upfrontCost = upfrontCost or 0,
+					goldReward = goldReward or (FWC.Writs.GoldReward(w) or 0),
+					owned = true,
+					missingItems = missing,
+				}
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.rep ~= b.rep then return a.rep > b.rep end
+		return a.writ.id < b.writ.id
+	end)
+	return out
 end
 
 -- Cost to complete this writ now (0 for writ if owned; 0 for items already in bags).
@@ -825,6 +858,7 @@ function Planner.PlanForStanding(targetStanding)
 		tostring(FWC.stateVersion or 0),
 		tostring(FWC.Writs.PlayerLevel()),
 		tostring(targetStanding),
+		tostring(FWC.Writs.ContinentFilter()),
 		tostring(Planner.IncludeQuestsEnabled()),
 		tostring(startPt and startPt.map or 0),
 		tostring(math.floor((startPt and startPt.x or 0) / 5)),
@@ -875,10 +909,10 @@ function Planner.PlanForStanding(targetStanding)
 		end
 	end
 
-	-- Gather buyable candidates (not owned, not completed, meets level, safe zone, known location, listed on AH)
+	-- Gather buyable candidates (not owned, not completed, meets level, safe zone, continent filter, known location, listed on AH)
 	local cands = {}
 	for _, w in ipairs(FWC.WritsList()) do
-		if not WritOwned(w) and not FWC.Writs.IsCompleted(w) and FWC.Writs.MeetsLevel(w) and FWC.Writs.IsZoneSafe(w) then
+		if not WritOwned(w) and not FWC.Writs.IsCompleted(w) and FWC.Writs.MeetsLevel(w) and FWC.Writs.IsZoneSafe(w) and FWC.Writs.MatchesContinent(w) then
 			local loc = FWC.Writs.Location(w)
 			if loc then
 				local pos = FWC.Travel.Point(loc.map, loc.x or 50, loc.y or 50)

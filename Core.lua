@@ -91,6 +91,35 @@ FWC.ZONE_MIN_LEVEL = {
 	[1452] = 53, -- Winterspring
 	[2548] = 40, -- Riverglades
 }
+FWC.ZONE_CONTINENT = {
+	[1416] = "ek",       -- Alterac Mountains
+	[1417] = "ek",       -- Arathi Highlands
+	[1418] = "ek",       -- Badlands
+	[1419] = "ek",       -- Blasted Lands
+	[1423] = "ek",       -- Eastern Plaguelands
+	[1424] = "ek",       -- Hillsbrad Foothills
+	[1425] = "ek",       -- The Hinterlands
+	[1427] = "ek",       -- Searing Gorge
+	[1430] = "ek",       -- Deadwind Pass
+	[1431] = "ek",       -- Duskwood
+	[1434] = "ek",       -- Stranglethorn Vale
+	[1435] = "ek",       -- Swamp of Sorrows
+	[1437] = "ek",       -- Wetlands
+	[2548] = "ek",       -- Riverglades
+	[1440] = "kalimdor", -- Ashenvale
+	[1441] = "kalimdor", -- Thousand Needles
+	[1442] = "kalimdor", -- Stonetalon Mountains
+	[1443] = "kalimdor", -- Desolace
+	[1444] = "kalimdor", -- Feralas
+	[1445] = "kalimdor", -- Dustwallow Marsh
+	[1446] = "kalimdor", -- Tanaris
+	[1447] = "kalimdor", -- Azshara
+	[1448] = "kalimdor", -- Felwood
+	[1449] = "kalimdor", -- Un'Goro Crater
+	[1450] = "kalimdor", -- Moonglade
+	[1451] = "kalimdor", -- Silithus
+	[1452] = "kalimdor", -- Winterspring
+}
 
 local CHAT_PREFIX = "|cff33ccffForever Writs & Crates:|r "
 
@@ -169,6 +198,7 @@ function FWC.InitDB()
 	if db.panelShown == nil then db.panelShown = true end
 	if db.panelTab ~= "writs" and db.panelTab ~= "crates" then db.panelTab = "writs" end
 	if db.writSort ~= "fastest" and db.writSort ~= "cheapest" and db.writSort ~= "nearbags" then db.writSort = "fastest" end
+	if db.writContinent ~= "all" and db.writContinent ~= "ek" and db.writContinent ~= "kalimdor" then db.writContinent = "all" end
 	if db.crateMode ~= "all" and db.crateMode ~= "bags" then db.crateMode = "all" end
 	if db.autoQuest == nil then db.autoQuest = true end
 	if db.autoFillQty == nil then db.autoFillQty = true end
@@ -325,10 +355,12 @@ end
 local cachedAllItemIDs = {}
 local relevantItemSet = nil
 
-function FWC.AllItemIDs(scope)
+function FWC.AllItemIDs(scope, ignoreFilter)
 	scope = scope or "all"
-	if scope ~= "bagcrates" and cachedAllItemIDs[scope] then
-		return cachedAllItemIDs[scope]
+	local filter = (not ignoreFilter and (scope == "writs" or scope == "all")) and FWC.Writs.ContinentFilter() or "all"
+	local cacheKey = scope .. ":" .. filter
+	if scope ~= "bagcrates" and cachedAllItemIDs[cacheKey] then
+		return cachedAllItemIDs[cacheKey]
 	end
 	local ids, seen = {}, {}
 	local function addEntry(entry)
@@ -345,18 +377,22 @@ function FWC.AllItemIDs(scope)
 		for _, c in ipairs(FWC.OwnedCrates()) do addEntry(c) end
 	end
 	if scope == "writs" or scope == "all" then
-		for _, w in ipairs(FWC.WritsList()) do addEntry(w) end
+		for _, w in ipairs(FWC.WritsList()) do
+			if filter == "all" or FWC.Writs.MatchesContinent(w) then
+				addEntry(w)
+			end
+		end
 	end
 	table.sort(ids)
 	if scope ~= "bagcrates" and #ids > 0 then
-		cachedAllItemIDs[scope] = ids
+		cachedAllItemIDs[cacheKey] = ids
 	end
 	return ids
 end
 
 local function GetRelevantItemSet()
 	if relevantItemSet then return relevantItemSet end
-	local ids = FWC.AllItemIDs("all")
+	local ids = FWC.AllItemIDs("all", true)
 	if #ids == 0 then return nil end
 	local set = {}
 	for i = 1, #ids do
@@ -790,6 +826,39 @@ end
 
 function FWC.Writs.IsZoneSafe(writ)
 	return FWC.Writs.ZoneSafety(writ).safe
+end
+
+function FWC.Writs.Continent(writ)
+	if not writ then return nil end
+	local loc = FWC.Writs.Location(writ)
+	local mapID = (loc and loc.map) or writ.zone
+	return mapID and FWC.ZONE_CONTINENT[mapID] or nil
+end
+
+function FWC.Writs.ContinentFilter()
+	local f = FWC.db and FWC.db.writContinent
+	if f == "ek" or f == "kalimdor" then return f end
+	return "all"
+end
+
+function FWC.Writs.SetContinentFilter(val)
+	val = (type(val) == "string" and val:lower()) or "all"
+	if val == "eastern" or val == "easternkingdoms" or val == "ek" then
+		val = "ek"
+	elseif val == "kal" or val == "kalimdor" then
+		val = "kalimdor"
+	else
+		val = "all"
+	end
+	if FWC.db then FWC.db.writContinent = val end
+	FWC.stateVersion = (FWC.stateVersion or 0) + 1
+	FWC.RefreshUI()
+end
+
+function FWC.Writs.MatchesContinent(writ)
+	local filter = FWC.Writs.ContinentFilter()
+	if filter == "all" then return true end
+	return FWC.Writs.Continent(writ) == filter
 end
 
 -- Customer key for the 1-writ-per-customer-per-day rule.
@@ -1241,6 +1310,7 @@ local function PrintHelp()
 	FWC.Print("  |cffffd100/fwc guide|r - show or hide the Route Guide window")
 	FWC.Print("  |cffffd100/fwc panel|r - toggle the Auction House side panel")
 	FWC.Print("  |cffffd100/fwc scan [crates|bagcrates|writs|all]|r - scan Auction House prices")
+	FWC.Print("  |cffffd100/fwc continent [all|ek|kalimdor]|r - filter writs by continent")
 	FWC.Print("  |cffffd100/fwc quests|r - toggle including completed quest turn-ins in routes")
 	FWC.Print("  |cffffd100/fwc auto|r - toggle auto-accept & auto-turn-in for writs")
 	FWC.Print("  |cffffd100/fwc autofill|r - toggle auto-filling AH commodity quantities")
@@ -1290,6 +1360,13 @@ SlashCmdList["FOREVERWRITS"] = function(msg)
 		FWC.db.includeCompletedQuests = not FWC.db.includeCompletedQuests
 		FWC.Print("Include completed quest turn-ins in routes: %s.", FWC.db.includeCompletedQuests and "|cff40ff40ON|r" or "|cffff4040OFF|r")
 		FWC.RefreshUI()
+	elseif cmd == "continent" then
+		if rest ~= "" then
+			FWC.Writs.SetContinentFilter(rest)
+		end
+		local cur = FWC.Writs.ContinentFilter()
+		local label = (cur == "ek" and "Eastern Kingdoms") or (cur == "kalimdor" and "Kalimdor") or "Both continents"
+		FWC.Print("Writ continent filter: |cffffd100%s|r.", label)
 	elseif cmd == "guide" then
 		if FWC.RouteGuide then FWC.RouteGuide.Toggle() end
 	elseif cmd == "panel" then
