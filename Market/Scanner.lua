@@ -128,7 +128,7 @@ end
 
 -- Shows a crate or writ AND all of its required fill items together in Blizzard's AH Browse list,
 -- refreshes their prices, and highlights the target materials with quantity pre-fill.
-function Scanner.ShowInAuctionHouse(entry)
+function Scanner.ShowInAuctionHouse(entry, count)
 	if type(entry) ~= "table" or not Scanner.Available() or not FWC.AuctionHouseOpen() then
 		if not FWC.AuctionHouseOpen() then
 			FWC.Print("Open the Auction House to search for %s.", FWC.ItemName(entry and entry.id or 0))
@@ -153,11 +153,12 @@ function Scanner.ShowInAuctionHouse(entry)
 		pcall(ah.TriggerEvent, ah, AuctionHouseFrameMixin.Event.BrowseSearchStarted)
 	end
 
-	if FWC.BrowseAssist then FWC.BrowseAssist.SetContext(entry) end
+	if FWC.BrowseAssist then FWC.BrowseAssist.SetContext(entry, count) end
 
 	local ids = FWC.EntryItemIDs(entry)
 	active = NewJob("show")
 	active.entry = entry
+	active.count = count
 	active.total = #ids
 	active.queue[1] = { mode = "keys", ids = ids, tries = 0 }
 	Step()
@@ -220,7 +221,7 @@ local function CompleteJob()
 	elseif job.kind == "exact" then
 		FWC.Print("Exact price check finished for %s.", FWC.ItemName(job.entry.id))
 	elseif job.kind == "show" and FWC.BrowseAssist then
-		FWC.BrowseAssist.HighlightEntry(job.entry)
+		FWC.BrowseAssist.HighlightEntry(job.entry, job.count)
 	end
 	FWC.RefreshUI()
 end

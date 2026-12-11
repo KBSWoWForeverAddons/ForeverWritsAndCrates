@@ -58,6 +58,14 @@ local function ItemWithOwned(itemID, count)
 end
 
 function Panel.AddCrateTooltipLines(tip, row)
+	local minLvl = FWC.CrateMinLevel(row.crate)
+	if minLvl > 1 then
+		if FWC.CrateMeetsLevel(row.crate) then
+			tip:AddLine(string.format("Requires level %d", minLvl), 0.7, 0.7, 0.7)
+		else
+			tip:AddLine(string.format("Requires level %d (you are level %d)", minLvl, FWC.Writs.PlayerLevel()), 1, 0.25, 0.25)
+		end
+	end
 	local bp = row.bagProgress
 	if bp and bp.bagCount > 0 then
 		if bp.remaining > 0 then
@@ -196,7 +204,7 @@ local function BuildRows()
 		end
 	end
 
-	local receipt = FWC.Valuation.EvaluateReceipt(book, FWC.Crates())
+	local receipt = FWC.Valuation.EvaluateReceipt(book, FWC.EligibleCrates())
 	rows[#rows + 1] = receipt
 
 	local function CanDoWrit(r)
@@ -308,7 +316,9 @@ local function OnRowClick(row, mouse)
 	if mouse == "RightButton" then
 		FWC.Scanner.StartExact(entry)
 	else
-		FWC.Scanner.ShowInAuctionHouse(entry)
+		local wantedCount = (row.kind == "crate" and row.bagProgress and row.bagProgress.remaining > 1)
+			and row.bagProgress.remaining or nil
+		FWC.Scanner.ShowInAuctionHouse(entry, wantedCount)
 	end
 	Panel.Refresh()
 end
@@ -411,18 +421,23 @@ local function InitRow(btn, row)
 	elseif row.kind == "crate" then
 		btn.Icon:SetTexture(info.icon or FWC.CRATE_ICON)
 		local bp = row.bagProgress
+		local meetsLvl = FWC.CrateMeetsLevel(row.crate)
 		local namePrefix = ""
+		if not meetsLvl then
+			namePrefix = string.format("|cffff4444[Lvl %d]|r ", FWC.CrateMinLevel(row.crate))
+			r, g, b = 0.75, 0.35, 0.35
+		end
 		if bp and bp.bagCount > 0 then
 			if bp.remaining > 0 then
-				namePrefix = string.format("|cffffd100[%d to fill]|r ", bp.remaining)
+				namePrefix = namePrefix .. string.format("|cffffd100[%d to fill]|r ", bp.remaining)
 			else
-				namePrefix = string.format("|cff40ff40[%d Ready]|r ", bp.bagCount)
-				r, g, b = 0.55, 0.85, 0.55
+				namePrefix = namePrefix .. string.format("|cff40ff40[%d Ready]|r ", bp.bagCount)
+				if meetsLvl then r, g, b = 0.55, 0.85, 0.55 end
 			end
 		elseif row.bagCount and row.bagCount > 0 then
-			namePrefix = (row.bagCount > 1)
+			namePrefix = namePrefix .. ((row.bagCount > 1)
 				and string.format("|cff40ff40[In Bag x%d]|r ", row.bagCount)
-				or "|cff40ff40[In Bag]|r "
+				or "|cff40ff40[In Bag]|r ")
 		end
 		btn.Name:SetText(namePrefix .. (info.name or ("#" .. row.id)))
 		btn.Name:SetTextColor(r, g, b)
@@ -793,7 +808,7 @@ local function EnsurePanel()
 		local st = res.status
 		tip:AddLine(string.format("%s — Goal: %s", st.name, FWC.Rep.StandingLabel(res.targetStanding)), 1, 0.82, 0)
 		local ownedCrates = 0
-		for _, c in ipairs(FWC.Crates()) do ownedCrates = ownedCrates + (FWC.BagCount(c.id) or 0) end
+		for _, c in ipairs(FWC.EligibleCrates()) do ownedCrates = ownedCrates + (FWC.BagCount(c.id) or 0) end
 		local ownedReceipts = FWC.BagCount(FWC.RECEIPT_ITEM) or 0
 		local ownedFavor = FWC.FavorOwned() or 0
 		tip:AddLine(string.format("Owned: %s %s · %d empty crate(s) · %d receipt(s)",

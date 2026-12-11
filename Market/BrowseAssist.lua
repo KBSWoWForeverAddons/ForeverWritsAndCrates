@@ -10,6 +10,9 @@ FWC.BrowseAssist = Assist
 local highlighted = {}
 local shownIDs = {}
 local activeEntry = nil
+local activeCount = nil
+local purchasedCrates = 0
+local purchasedMats = {}
 local pending = nil
 local installed = { highlight = false, prefill = false }
 
@@ -46,12 +49,28 @@ function Assist.Clear()
 	wipe(highlighted)
 	wipe(shownIDs)
 	activeEntry = nil
+	activeCount = nil
+	purchasedCrates = 0
+	wipe(purchasedMats)
 	if had then RedrawBrowseList() end
 end
 
-function Assist.SetContext(entry)
+function Assist.SetContext(entry, count)
+	if entry ~= nil and entry == activeEntry then
+		if type(count) == "number" and count > 0 then
+			activeCount = count
+		end
+		wipe(shownIDs)
+		if type(entry) == "table" then
+			for _, id in ipairs(FWC.EntryItemIDs(entry)) do
+				shownIDs[id] = true
+			end
+		end
+		return
+	end
 	Assist.Clear()
 	activeEntry = entry
+	activeCount = (type(count) == "number" and count > 0) and count or nil
 	if type(entry) ~= "table" then return end
 	for _, id in ipairs(FWC.EntryItemIDs(entry)) do
 		shownIDs[id] = true
@@ -67,12 +86,12 @@ function Assist.SetSingleItem(itemID, wantedQty)
 	RedrawBrowseList()
 end
 
-function Assist.HighlightEntry(entry)
+function Assist.HighlightEntry(entry, count)
 	if type(entry) == "table" and entry.singleItem then
 		Assist.SetSingleItem(entry.id, entry.singleQty)
 		return
 	end
-	Assist.SetContext(entry)
+	Assist.SetContext(entry, count)
 	if FWC.EntryKind(entry) == "writ" then
 		local row = FWC.Valuation.EvaluateWrit(FWC.Prices(), entry)
 		for _, q in ipairs(row.needs) do
@@ -130,7 +149,22 @@ local function WantedQuantity(itemID)
 	if activeEntry.singleItem then
 		return (activeEntry.id == itemID) and activeEntry.singleQty or nil
 	end
-	return NeededCountIn(activeEntry, itemID)
+	if activeEntry.needs then
+		return NeededCountIn(activeEntry, itemID)
+	end
+	local crateCount = math.max(activeCount or 1, purchasedCrates)
+	if itemID == activeEntry.id then
+		if activeCount and activeCount > 1 then
+			local rem = activeCount - purchasedCrates
+			return rem > 0 and rem or nil
+		end
+		return nil
+	end
+	local perCrate = NeededCountIn(activeEntry, itemID)
+	if not perCrate then return nil end
+	local totalNeeded = perCrate * crateCount
+	local rem = totalNeeded - (purchasedMats[itemID] or 0)
+	return rem > 0 and rem or nil
 end
 
 local function IsDisplayReady(p)
@@ -209,6 +243,28 @@ local function OnSelectCommodity(itemID)
 	local p = { itemID = itemID, quantity = wanted, applied = false, tries = 0, reapplied = 0 }
 	pending = p
 	FWC.After(POLL_INTERVAL, function() PollPending(p) end)
+end
+
+function Assist.OnPurchase(itemID, qty)
+	if not activeEntry or type(itemID) ~= "number" or type(qty) ~= "number" or qty <= 0 then return end
+	if activeEntry.singleItem or activeEntry.needs then return end
+	if itemID == activeEntry.id then
+		purchasedCrates = purchasedCrates + qty
+	elseif NeededCountIn(activeEntry, itemID) then
+		purchasedMats[itemID] = (purchasedMats[itemID] or 0) + qty
+		local rem = WantedQuantity(itemID)
+		if rem and rem > 0 then
+			FWC.After(0.3, function()
+				local display = GetBuyDisplay()
+				if display and (not display.IsVisible or display:IsVisible()) and display.GetItemID then
+					local ok, current = pcall(display.GetItemID, display)
+					if ok and current == itemID then
+						OnSelectCommodity(itemID)
+					end
+				end
+			end)
+		end
+	end
 end
 
 function Assist.Install()

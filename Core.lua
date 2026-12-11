@@ -25,6 +25,7 @@ FWC.FAVOR_BY_TIER = {
 	expert     = { [1] = 15, [2] = 30 },
 	artisan    = { [1] = 20, [2] = 40 },
 }
+FWC.CRATE_MIN_LEVEL = { apprentice = 10, journeyman = 10, expert = 20, artisan = 35 }
 
 FWC.RECEIPT_ITEM = 262902
 FWC.RECEIPT_FAVOR = 15
@@ -501,6 +502,28 @@ function FWC.CrateFavor(crate)
 	return byQ and byQ[q] or nil
 end
 
+function FWC.CrateMinLevel(crate)
+	if not crate then return 1 end
+	local staticLvl = crate.level or FWC.CRATE_MIN_LEVEL[crate.tier] or 1
+	local info = FWC.ItemInfo(crate.id)
+	local itemLvl = info and type(info.level) == "number" and info.level or 0
+	return math.max(staticLvl, itemLvl)
+end
+
+function FWC.CrateMeetsLevel(crate)
+	return FWC.Writs.PlayerLevel() >= FWC.CrateMinLevel(crate)
+end
+
+function FWC.EligibleCrates()
+	local out = {}
+	for _, c in ipairs(FWC.Crates()) do
+		if FWC.CrateMeetsLevel(c) then
+			out[#out + 1] = c
+		end
+	end
+	return out
+end
+
 local function GetFavorCurrencyInfo()
 	if C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
 		local ok, info = pcall(C_CurrencyInfo.GetCurrencyInfo, FWC.FAVOR_CURRENCY_ID)
@@ -970,10 +993,14 @@ end
 
 local function CreditPendingPurchase()
 	if not (pendingPurchase and FWC.charDB) then return end
-	if (GetTime() - (pendingPurchase.at or 0)) <= 15 and pendingPurchase.itemID and pendingPurchase.qty > 0 then
+	local itemID, qty = pendingPurchase.itemID, pendingPurchase.qty
+	if (GetTime() - (pendingPurchase.at or 0)) <= 15 and itemID and qty > 0 then
 		FWC.charDB.purchasedInMail = FWC.charDB.purchasedInMail or {}
-		FWC.charDB.purchasedInMail[pendingPurchase.itemID] =
-			(FWC.charDB.purchasedInMail[pendingPurchase.itemID] or 0) + pendingPurchase.qty
+		FWC.charDB.purchasedInMail[itemID] =
+			(FWC.charDB.purchasedInMail[itemID] or 0) + qty
+		if FWC.BrowseAssist and FWC.BrowseAssist.OnPurchase then
+			FWC.BrowseAssist.OnPurchase(itemID, qty)
+		end
 	end
 	pendingPurchase = nil
 	MarkPendingMail()

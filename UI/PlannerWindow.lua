@@ -95,19 +95,21 @@ local function OnRowClick(row)
 		end
 		return
 	end
-	local entry
+	local entry, wantedCount
 	if row.mode == "repStop" and row.stop then
 		if row.stop.kind == "quest" then return end
 		entry = row.stop.writ
 	elseif (row.mode == "receiptBagFavor" or row.mode == "receiptBuyFavor") and row.pick then
 		entry = row.pick.crate
+		wantedCount = row.pick.n
 	elseif row.mode == "favorPick" and row.pick and row.pick.offer then
 		entry = row.pick.offer.entry
+		wantedCount = row.pick.n
 	elseif row.mode == "zoneWrit" and row.eval then
 		entry = row.eval.writ
 	end
 	if entry then
-		FWC.Scanner.ShowInAuctionHouse(entry)
+		FWC.Scanner.ShowInAuctionHouse(entry, wantedCount)
 	end
 end
 

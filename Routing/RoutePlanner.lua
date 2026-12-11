@@ -973,7 +973,7 @@ function Planner.PlanForStanding(targetStanding)
 
 	local hasWritPrices = (#cands > 0 or #ownedStops > 0)
 	local hasCratePrices = false
-	for _, c in ipairs(FWC.Crates()) do
+	for _, c in ipairs(FWC.EligibleCrates()) do
 		local q = FWC.Valuation.Quote(book.items[c.id], 1)
 		if q and q.cost then
 			hasCratePrices = true

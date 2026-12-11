@@ -167,6 +167,8 @@ function V.EvaluateCrate(book, crate)
 	row.bagCount = FWC.BagCount(crate.id)
 	row.quality = FWC.ItemQuality(crate.id, crate.quality)
 	row.tier = crate.tier
+	row.minLevel = FWC.CrateMinLevel(crate)
+	row.meetsLevel = FWC.CrateMeetsLevel(crate)
 	row.favor = FWC.CrateFavor(crate)
 	if best and best.cost and row.favor then
 		row.perFavor = best.cost / row.favor
@@ -283,7 +285,15 @@ end
 function V.EvaluateAllCrates(book)
 	local rows = {}
 	for _, c in ipairs(FWC.Crates()) do rows[#rows + 1] = V.EvaluateCrate(book, c) end
-	return V.SortByCost(rows)
+	table.sort(rows, function(a, b)
+		if a.meetsLevel ~= b.meetsLevel then return a.meetsLevel end
+		local ra, rb = RowRank(a), RowRank(b)
+		if ra ~= rb then return ra < rb end
+		if ra == 1 and a.score ~= b.score then return a.score < b.score end
+		if ra == 2 and a.fillScore ~= b.fillScore then return a.fillScore < b.fillScore end
+		return a.id < b.id
+	end)
+	return rows
 end
 
 function V.EvaluateOwnedCrates(book)
@@ -296,6 +306,7 @@ function V.EvaluateOwnedCrates(book)
 		rows[#rows + 1] = row
 	end
 	table.sort(rows, function(a, b)
+		if a.meetsLevel ~= b.meetsLevel then return a.meetsLevel end
 		local aNeed = (a.bagProgress and a.bagProgress.remaining or 0) > 0
 		local bNeed = (b.bagProgress and b.bagProgress.remaining or 0) > 0
 		if aNeed ~= bNeed then return aNeed end
@@ -403,7 +414,7 @@ function V.PlanFavor(book, targetFavor, mode)
 		return plan
 	end
 
-	local crates = FWC.Crates()
+	local crates = FWC.EligibleCrates()
 	local bagPool = {}
 	for _, c in ipairs(crates) do
 		local cnt = FWC.BagCount(c.id) or 0
@@ -575,13 +586,13 @@ local lastFavorGoalCache = { key = nil, result = nil }
 
 function V.PlanFavorGoal()
 	local need, owned, goal = FWC.Favor.Needed()
-	local key = goal .. ":" .. owned .. ":" .. (FWC.priceVersion or 0) .. ":" .. (FWC.bagVersion or 0) .. ":" .. (FWC.stateVersion or 0)
+	local key = goal .. ":" .. owned .. ":" .. FWC.Writs.PlayerLevel() .. ":" .. (FWC.priceVersion or 0) .. ":" .. (FWC.bagVersion or 0) .. ":" .. (FWC.stateVersion or 0)
 	if lastFavorGoalCache.key == key and lastFavorGoalCache.result then
 		return lastFavorGoalCache.result
 	end
 
 	local bagCratesTotal = 0
-	for _, c in ipairs(FWC.Crates()) do
+	for _, c in ipairs(FWC.EligibleCrates()) do
 		bagCratesTotal = bagCratesTotal + (FWC.BagCount(c.id) or 0)
 	end
 
@@ -642,7 +653,7 @@ function V.PlanReceipts(book, repNeeded)
 		return plan
 	end
 
-	local crates = FWC.Crates()
+	local crates = FWC.EligibleCrates()
 	local R = math.ceil(repNeeded / FWC.RECEIPT_REP)
 	local ownedReceipts = FWC.BagCount(FWC.RECEIPT_ITEM) or 0
 	local receiptsToBuy = math.max(0, R - ownedReceipts)
