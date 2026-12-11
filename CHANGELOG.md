@@ -1,5 +1,10 @@
 # Changelog
 
+## [v1.6.4] - 2026-12-11
+
+### Changed
+- **Automatic Same-Day Auctionator Scan Sync:** Records the exact per-realm timestamp whenever **Auctionator** finishes a Full or Incremental Scan (via `RegisterForDBUpdate`, with `EventBus` fallback) so fresher same-day Auctionator prices automatically replace older FWC scan prices. FWC's built-in scanner remains unchanged when Auctionator is not installed.
+
 ## [v1.6.3] - 2026-12-11
 
 ### Added
